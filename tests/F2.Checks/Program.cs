@@ -1,0 +1,511 @@
+using System.Diagnostics;
+using System.Text;
+using F2.Core;
+
+string root = Directory.CreateTempSubdirectory("F2-checks-").FullName;
+try
+{
+    string branch = Directory.CreateDirectory(Path.Combine(root, "branch")).FullName;
+    string leaf = Directory.CreateDirectory(Path.Combine(branch, "leaf")).FullName;
+    string sibling = Directory.CreateDirectory(Path.Combine(root, "sibling")).FullName;
+    string note = Path.Combine(leaf, "note.txt");
+
+    var state = new NavigationState();
+    ColumnNavigation left = state.OpenColumn(root);
+    ColumnNavigation right = state.OpenColumn(sibling, left);
+    ColumnNavigation middle = state.OpenColumn(leaf, left);
+    Check(state.Columns.SequenceEqual(new[] { left, middle, right }) && state.Active == middle,
+        "Opening beside a column preserves the columns already on its right");
+    Check(state.Reorder(right, 0) && state.Columns.SequenceEqual(new[] { right, left, middle }) && state.Active == middle,
+        "Reordering a column preserves its identity and the active column");
+    Check(state.Reorder(right, 2) && !state.Reorder(right, 2) && !state.Reorder(middle, -1) &&
+          state.Columns.SequenceEqual(new[] { left, middle, right }),
+        "A column can move back without invalid or unchanged indices altering the order");
+    Check(state.OpenColumn(leaf, left) == middle && state.Columns.Count == 3,
+        "Opening the same adjacent folder reuses its column");
+    ColumnNavigation duplicateColumn = state.OpenColumn(leaf, left, reuseAdjacent: false);
+    Check(state.Active == duplicateColumn && state.Columns.SequenceEqual(new[] { left, duplicateColumn, middle, right }),
+        "Explicitly opening a new column keeps the existing adjacent column even for the same folder");
+    state.Close(duplicateColumn);
+
+    left.Sort = FolderSort.Oldest;
+    Check(middle.Sort == FolderSort.Newest && right.Sort == FolderSort.Newest,
+        "Every column starts with newest first and keeps its own sort");
+    left.SetExpanded(branch, true);
+    Check(left.IsExpanded(branch) && !middle.IsExpanded(branch), "Inline expansion belongs to one column");
+    left.Visit(branch);
+    right.Visit(leaf);
+    left.Visit(left.Parent!);
+    Check(left.Path == root && right.Path == leaf && middle.Path == leaf && left.Sort == FolderSort.Oldest,
+        "Up changes the target column in place and preserves its sorting and neighboring paths");
+    left.Visit(left.Back!, HistoryMove.Back);
+    Check(left.Path == branch && left.Forward == root && right.Back == sibling, "Back and Forward history is per column");
+    left.Visit(left.Forward!, HistoryMove.Forward);
+    Check(left.Path == root && right.Path == leaf, "Forward leaves other columns alone");
+    left.Visit(left.Back!, HistoryMove.Back);
+    left.Visit(leaf);
+    Check(left.Forward is null, "New navigation clears only that column's forward history");
+
+    state.Focus(note);
+    state.UpdateSelection([note, sibling], []);
+    Check(state.FocusedItem == note && state.Selected.Count == 2, "Selection remains available across columns");
+    state.ForgetEntry(note);
+    Check(state.FocusedItem is null && !state.Selected.Contains(note), "Missing entries clear stale selection and focus");
+
+    string movedBranch = Path.Combine(sibling, "moved branch");
+    state.ApplyMove(branch, movedBranch);
+    string movedLeaf = Path.Combine(movedBranch, "leaf");
+    Check(left.Path == movedLeaf && left.Back == movedBranch && right.Path == movedLeaf &&
+          middle.Path == movedLeaf && left.IsExpanded(movedBranch),
+        "Columns, their histories, and their expanded paths follow a moved folder");
+
+    state.Activate(middle);
+    Check(state.Close(middle) && state.Columns.SequenceEqual(new[] { left, right }) && state.Active == left,
+        "Closing a column keeps the others in place and selects a neighbor");
+    Check(state.Close(right) && !state.Close(left), "The last column stays open");
+
+    state.Focus(Path.Combine(movedLeaf, "note.txt"));
+    state.UpdateSelection([Path.Combine(movedLeaf, "note.txt")], []);
+    state.ApplyRemoval(movedBranch);
+    Check(left.Path == sibling && left.Back == root && !left.IsExpanded(movedBranch) &&
+          state.FocusedItem is null && state.Selected.SetEquals([sibling]),
+        "Deleting a folder returns affected columns to its parent and removes stale history and selection");
+
+    Check(LocalPaths.Chain(branch, sibling).Count == 0, "Sibling paths are outside the ancestor chain");
+    Expect<ArgumentException>(() => LocalPaths.Normalize(@"C:\test.txt:alternate"), "Alternate data streams are rejected");
+
+    List<BrowserEntry> entries = await ListAsync(root);
+    Check(entries.Select(x => x.Path).ToHashSet(LocalPaths.Comparer).SetEquals(new[] { branch, sibling }) &&
+          entries.All(x => x.IsFolder), "Enumeration returns immediate entries only");
+    Check((await ListAsync(leaf)).Count == 0, "An empty folder returns zero entries");
+    string earlyFolder = Directory.CreateDirectory(Path.Combine(leaf, "Early folder")).FullName;
+    string lateFolder = Directory.CreateDirectory(Path.Combine(leaf, "Late folder")).FullName;
+    string small = Path.Combine(leaf, "file2.txt");
+    string big = Path.Combine(leaf, "file10.png");
+    await File.WriteAllBytesAsync(small, new byte[3]);
+    await File.WriteAllBytesAsync(big, new byte[12]);
+    var early = new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+    Directory.SetLastWriteTimeUtc(earlyFolder, early);
+    Directory.SetLastWriteTimeUtc(lateFolder, early.AddDays(1));
+    File.SetLastWriteTimeUtc(small, early.AddDays(2));
+    File.SetLastWriteTimeUtc(big, early.AddDays(3));
+    var sortable = await ListAsync(leaf);
+    string[] Sorted(FolderSort sort) => FolderSorting.Order(sortable, sort).Select(entry => entry.Path).ToArray();
+    Check(Sorted(FolderSort.Newest).SequenceEqual([lateFolder, earlyFolder, big, small]) &&
+          Sorted(FolderSort.Oldest).SequenceEqual([earlyFolder, lateFolder, small, big]),
+        "Modified dates sort folders and files independently with folders first");
+    Check(Sorted(FolderSort.NameAscending).SequenceEqual([earlyFolder, lateFolder, small, big]) &&
+          Sorted(FolderSort.NameDescending).SequenceEqual([lateFolder, earlyFolder, big, small]),
+        "Name sorting compares numeric file names in both directions");
+    Check(Sorted(FolderSort.Largest).SequenceEqual([earlyFolder, lateFolder, big, small]) &&
+          Sorted(FolderSort.Smallest).SequenceEqual([earlyFolder, lateFolder, small, big]) &&
+          Sorted(FolderSort.Type).SequenceEqual([earlyFolder, lateFolder, big, small]),
+        "File size and extension sorts keep folders first in name order");
+    await ExpectAsync<IOException>(() => ListAsync(Path.Combine(root, "missing")),
+        "A missing folder reports a recoverable error");
+    using (var work = new CancellationTokenSource())
+    {
+        await using var listing = FolderReader.ReadAsync(root, work.Token).GetAsyncEnumerator();
+        Check(await listing.MoveNextAsync() && listing.Current.Count == entries.Count, "A small directory arrives in one batch");
+        work.Cancel();
+        await ExpectAsync<OperationCanceledException>(() => listing.MoveNextAsync().AsTask(),
+            "An obsolete listing yields no more batches after cancellation");
+    }
+
+    string metadata = Directory.CreateDirectory(Path.Combine(leaf, ".git")).FullName;
+    await File.WriteAllTextAsync(Path.Combine(metadata, "fileMetadata.txt"), "");
+    FolderSearchResult search = FolderReader.Search(root, "FILE", 10);
+    Check(search.Entries.Select(entry => entry.Path).ToHashSet(LocalPaths.Comparer).SetEquals([small, big]) &&
+          !search.Limited, "Folder search finds nested names case-insensitively and skips Git metadata contents");
+    FolderSearchResult limited = FolderReader.Search(root, "file", 1);
+    Check(limited.Limited && limited.Entries.Count == 1, "Folder search reports when more results match its limit");
+    Check(FolderReader.Search(root, "Late folder", 10).Entries is [{ IsFolder: true }],
+        "Folder search includes matching directory names");
+    using (var searchCancellation = new CancellationTokenSource())
+    {
+        searchCancellation.Cancel();
+        Expect<OperationCanceledException>(() => FolderReader.Search(root, "file", 10, searchCancellation.Token),
+            "Folder search responds to cancellation");
+    }
+
+    string largeFolder = Directory.CreateDirectory(Path.Combine(root, "large")).FullName;
+    for (int i = 0; i < 10_000; i++)
+    {
+        File.Create(Path.Combine(largeFolder, $"entry-{i:D5}.txt")).Dispose();
+    }
+    var timing = Stopwatch.StartNew();
+    int total = 0;
+    long firstBatch = -1;
+    await foreach (var batch in FolderReader.ReadAsync(largeFolder))
+    {
+        if (total == 0)
+        {
+            firstBatch = timing.ElapsedMilliseconds;
+        }
+        total += batch.Count;
+    }
+    Check(total == 10_000 && firstBatch >= 0, $"Enumerated all 10,000 entries ({firstBatch} ms first batch, {timing.ElapsedMilliseconds} ms total)");
+
+    string moveSource = Directory.CreateDirectory(Path.Combine(root, "move-source")).FullName;
+    string moveDestination = Directory.CreateDirectory(Path.Combine(root, "move-destination")).FullName;
+    string movePicture = Path.Combine(moveSource, "art.png");
+    byte[] pictureBytes = [0x89, 0x50, 0x4e, 0x47, 0xff];
+    await File.WriteAllBytesAsync(movePicture, pictureBytes);
+    string moveFolder = Directory.CreateDirectory(Path.Combine(moveSource, "assets")).FullName;
+    string moveChild = Path.Combine(moveFolder, "nested.txt");
+    await File.WriteAllTextAsync(moveChild, "payload");
+    Expect<IOException>(() => FileTransfers.IntoFolder([moveFolder], moveFolder, FileTransferKind.Move), "A folder cannot move into itself");
+    string descendant = Directory.CreateDirectory(Path.Combine(moveFolder, "descendant")).FullName;
+    Expect<IOException>(() => FileTransfers.IntoFolder([moveFolder], descendant, FileTransferKind.Move), "A folder cannot move into a descendant");
+
+    string collision = Path.Combine(moveDestination, "art.png");
+    await File.WriteAllTextAsync(collision, "existing");
+    Expect<IOException>(() => FileTransfers.IntoFolder([moveFolder, movePicture], moveDestination, FileTransferKind.Move),
+        "A name conflict blocks the batch before any move");
+    Check(Directory.Exists(moveFolder) && File.Exists(movePicture) &&
+          await File.ReadAllTextAsync(collision) == "existing", "A conflict preserves both locations");
+    File.Delete(collision);
+    FileTransferResult moved = FileTransfers.IntoFolder([movePicture, moveFolder, moveChild], moveDestination, FileTransferKind.Move);
+    Check(moved.Error is null && moved.CompletedSources.Count == 2 && !File.Exists(movePicture) && !Directory.Exists(moveFolder),
+        "Files and folders move once, including when a selected folder contains a selected file");
+    Check(Enumerable.SequenceEqual(pictureBytes, await File.ReadAllBytesAsync(collision)) &&
+          await File.ReadAllTextAsync(Path.Combine(moveDestination, "assets", "nested.txt")) == "payload",
+        "Moved binary and nested files retain their bytes");
+
+    string assets = Path.Combine(moveDestination, "assets");
+    string copyDestination = Directory.CreateDirectory(Path.Combine(root, "copy-destination")).FullName;
+    FileTransferResult copied = FileTransfers.IntoFolder([collision, assets, Path.Combine(assets, "nested.txt")],
+        copyDestination, FileTransferKind.Copy);
+    Check(copied.Error is null && copied.CompletedSources.Count == 2 && File.Exists(collision) && Directory.Exists(assets),
+        "Copy leaves the originals and copies a selected folder only once");
+    Check(Enumerable.SequenceEqual(pictureBytes, await File.ReadAllBytesAsync(Path.Combine(copyDestination, "art.png"))) &&
+          await File.ReadAllTextAsync(Path.Combine(copyDestination, "assets", "nested.txt")) == "payload" &&
+          Directory.Exists(Path.Combine(copyDestination, "assets", "descendant")) &&
+          Directory.GetFileSystemEntries(copyDestination).Length == 2,
+        "Copy preserves bytes, nested empty folders, and removes completed staging folders");
+    Expect<IOException>(() => FileTransfers.IntoFolder([assets], Path.Combine(assets, "descendant"), FileTransferKind.Copy),
+        "Copy into a descendant is rejected");
+    Expect<IOException>(() => FileTransfers.IntoFolder([collision], copyDestination, FileTransferKind.Copy),
+        "Copy refuses to overwrite an existing destination");
+
+    FileTransferResult duplicate = FileTransfers.IntoFolder([collision, assets], moveDestination, FileTransferKind.Copy);
+    FileTransferResult secondDuplicate = FileTransfers.IntoFolder([collision], moveDestination, FileTransferKind.Copy);
+    Check(duplicate.Error is null && secondDuplicate.Error is null &&
+          Enumerable.SequenceEqual(pictureBytes, await File.ReadAllBytesAsync(Path.Combine(moveDestination, "art - Copy.png"))) &&
+          Enumerable.SequenceEqual(pictureBytes, await File.ReadAllBytesAsync(Path.Combine(moveDestination, "art - Copy (2).png"))) &&
+          Directory.Exists(Path.Combine(moveDestination, "assets - Copy", "descendant")),
+        "Same-folder paste generates unused copy names for files and folders");
+
+    string renamedPicture = FileEdits.Rename(collision, "renamed.png");
+    string upperPicture = FileEdits.Rename(renamedPicture, "RENAMED.png");
+    string renamedFolder = FileEdits.Rename(assets, "website assets");
+    Check(Directory.EnumerateFiles(moveDestination).Contains(upperPicture, StringComparer.Ordinal) &&
+          !File.Exists(collision) && File.ReadAllBytes(upperPicture).SequenceEqual(pictureBytes) &&
+          !Directory.Exists(assets) && File.ReadAllText(Path.Combine(renamedFolder, "nested.txt")) == "payload",
+        "Renaming a folder, a file, or its letter case preserves contents");
+    Expect<IOException>(() => FileEdits.Rename(upperPicture, @"..\escape.png"), "Rename stays in the same folder");
+    Expect<IOException>(() => FileEdits.Rename(upperPicture, "COM¹.txt"), "Rename rejects Windows device names");
+    Expect<IOException>(() => FileEdits.Rename(upperPicture, "art - Copy.png"), "Rename cannot replace a different file");
+
+    string keepSource = Path.Combine(moveSource, "same.txt");
+    string keepExisting = Path.Combine(moveDestination, "same.txt");
+    await File.WriteAllTextAsync(keepSource, "incoming");
+    await File.WriteAllTextAsync(keepExisting, "existing");
+    Expect<FileNameConflictException>(() => FileTransfers.IntoFolder([keepSource], moveDestination, FileTransferKind.Move),
+        "A move conflict is reported before any files change");
+    FileTransferResult kept = FileTransfers.IntoFolder([keepSource], moveDestination, FileTransferKind.Move, keepBoth: true);
+    TransferredItem keptItem = kept.Completed.Single();
+    Check(kept.Error is null && keptItem.Destination == Path.Combine(moveDestination, "same - Copy.txt") &&
+          await File.ReadAllTextAsync(keptItem.Destination) == "incoming" && await File.ReadAllTextAsync(keepExisting) == "existing",
+        "Keep both preserves an existing file and reports the moved file's actual name");
+    LocalFileIdentity moveIdentity = LocalFileIdentity.Read(keptItem.Destination);
+    await File.WriteAllTextAsync(keepSource, "replacement");
+    Expect<IOException>(() => FileEdits.UndoMove(keptItem.Destination, keepSource, moveIdentity),
+        "Undo cannot overwrite an item that now occupies the original path");
+    File.Delete(keepSource);
+    FileEdits.UndoMove(keptItem.Destination, keepSource, moveIdentity);
+    Check(await File.ReadAllTextAsync(keepSource) == "incoming" && !File.Exists(keptItem.Destination),
+        "Undo restores a moved file from its conflict-adjusted destination");
+    string unrelated = Path.Combine(moveDestination, "unrelated.txt");
+    await File.WriteAllTextAsync(unrelated, "unrelated");
+    Expect<IOException>(() => FileEdits.UndoMove(unrelated, keepSource, moveIdentity),
+        "Undo rejects an unrelated file at the recorded destination");
+
+    string newFolder = FileEdits.CreateFolder(moveDestination, "New Folder");
+    LocalFileIdentity folderIdentity = LocalFileIdentity.Read(newFolder);
+    Expect<IOException>(() => FileEdits.CreateFolder(moveDestination, "New Folder"),
+        "New Folder refuses an existing name");
+    Expect<IOException>(() => FileEdits.CreateFolder(moveDestination, @"..\escape"),
+        "New Folder cannot escape the selected folder");
+    string newFile = FileEdits.CreateFile(newFolder, "keep.txt");
+    Check(newFile == Path.Combine(newFolder, "keep.txt") && new FileInfo(newFile).Length == 0,
+        "New File creates an empty file with the requested name");
+    await File.WriteAllTextAsync(newFile, "keep");
+    Expect<IOException>(() => FileEdits.CreateFile(newFolder, "keep.txt"), "New File refuses an existing name");
+    Check(await File.ReadAllTextAsync(newFile) == "keep", "New File preserves the contents of an existing file");
+    Expect<IOException>(() => FileEdits.UndoNewFolder(newFolder, folderIdentity), "Undo preserves nonempty folders");
+    File.Delete(newFile);
+    FileEdits.UndoNewFolder(newFolder, folderIdentity);
+    Check(!Directory.Exists(newFolder), "Undo removes a newly created empty folder");
+
+    string draftFolder = Directory.CreateDirectory(Path.Combine(moveSource, "drafts")).FullName;
+    string draftPath = Path.Combine(draftFolder, "draft.txt");
+    await File.WriteAllTextAsync(draftPath, "before");
+    string stampedPath = Path.Combine(copyDestination, "assets");
+    var copiedState = new CopiedItemState(stampedPath);
+    copiedState.RequireUnchanged(stampedPath);
+    await File.AppendAllTextAsync(Path.Combine(stampedPath, "nested.txt"), "edited after copying");
+    Expect<IOException>(() => copiedState.RequireUnchanged(stampedPath),
+        "Undo Copy protects nested files modified after copying");
+
+    var moveWorkspace = new DocumentWorkspace();
+    TextDocument draft = await moveWorkspace.OpenAsync(draftPath);
+    draft.Edit("unsaved while moving");
+    FileTransferResult movedDrafts = FileTransfers.IntoFolder([draftFolder], moveDestination, FileTransferKind.Move);
+    string newDraftFolder = Path.Combine(moveDestination, "drafts");
+    moveWorkspace.ApplyMove(draftFolder, newDraftFolder);
+    Check(movedDrafts.Error is null && draft.IsDirty && draft.Path == Path.Combine(newDraftFolder, "draft.txt"),
+        "An open buffer keeps its edits and follows its moved folder");
+    await draft.SaveAsync();
+    Check(!File.Exists(draftPath) && await File.ReadAllTextAsync(draft.Path) == "unsaved while moving",
+        "Saving an open document after its folder moves writes to the new path");
+
+    string gitRoot = Path.Combine(root, "status");
+    var gitPaths = new GitPathStatus();
+    gitPaths.Add(gitRoot, new GitStatus("main", "origin/main", 1, 1, "fixture",
+        [new GitChange("site/images/logo.png", 'M', 'M'), new GitChange("draft.txt", '?', '?')],
+        ["site/index.html"], ["site/images/logo.png", "site/images/new.png"]));
+    Check(gitPaths.Get(Path.Combine(gitRoot, "site", "images", "logo.png"), false) ==
+          (GitPathState.Modified | GitPathState.Staged | GitPathState.Incoming),
+        "File markers retain simultaneous local, staged, and incoming changes");
+    Check(gitPaths.Get(Path.Combine(gitRoot, "site"), true) ==
+          (GitPathState.Modified | GitPathState.Staged | GitPathState.Incoming | GitPathState.Outgoing),
+        "Collapsed folders inherit Git changes from nested paths");
+    Check(gitPaths.Get(Path.Combine(gitRoot, "other"), true) == GitPathState.None &&
+          gitPaths.Get(Path.Combine(gitRoot, "draft.txt"), false) == GitPathState.Untracked,
+        "Git marks stay on affected paths and distinguish untracked files");
+
+    if (args.Length == 1)
+    {
+        GitRepository repository = await GitRepository.FindAsync(args[0]) ??
+            throw new InvalidOperationException("Expected a Git fixture.");
+        const string path = "[literal] staged.txt";
+        const string untouched = "l unstaged.txt";
+        GitStatus before = await repository.StatusAsync();
+        Check(LocalPaths.Comparer.Equals(repository.Root, Path.TrimEndingDirectorySeparator(args[0])) &&
+              before.Files.Any(file => file.Path == path && file.IsChanged && !file.IsStaged),
+            "Git detects the worktree and reports untracked paths literally");
+        await repository.StageAsync(path);
+        GitStatus staged = await repository.StatusAsync();
+        Check(staged.Files.Any(file => file.Path == path && file.IsStaged && !file.IsChanged) &&
+              staged.Files.Any(file => file.Path == untouched && !file.IsStaged),
+            "Stage affects the selected literal filename only");
+        await repository.UnstageAsync(path, staged.HasHead);
+        GitStatus unstaged = await repository.StatusAsync();
+        Check(unstaged.Files.Any(file => file.Path == path && !file.IsStaged) &&
+              File.Exists(Path.Combine(repository.Root, path)),
+            "Unstage preserves the working file");
+        await repository.StageAllAsync();
+        GitStatus allStaged = await repository.StatusAsync();
+        Check(allStaged.Files.Any(file => file.Path == path && file.IsStaged) &&
+              allStaged.Files.Any(file => file.Path == untouched && file.IsStaged) &&
+              allStaged.Files.All(file => !file.IsChanged) &&
+              before.Files.Select(file => file.Path).ToHashSet(StringComparer.Ordinal)
+                  .SetEquals(allStaged.Files.Select(file => file.Path)),
+            "Stage all stages every working tree change, including untracked files and tracked deletions");
+    }
+
+    if (args is ["--diff", var diffFixture])
+    {
+        var repository = await GitRepository.FindAsync(diffFixture) ?? throw new IOException("Expected the Git diff fixture.");
+        string working = await repository.DiffAsync("site.txt", GitDiffView.Changes, untracked: false);
+        Check(working.Contains("-staged value\n") && working.Contains("+working value\n") &&
+              !working.Contains("-committed value\n"), "Working diff compares the index with the saved working file");
+        string staged = await repository.DiffAsync("site.txt", GitDiffView.Staged, untracked: false);
+        Check(staged.Contains("-committed value\n") && staged.Contains("+staged value\n") &&
+              !staged.Contains("+working value\n"), "Staged diff shows the next commit independently of working edits");
+        string outgoing = await repository.DiffAsync("outgoing.txt", GitDiffView.Outgoing, untracked: false);
+        string incoming = await repository.DiffAsync("incoming.txt", GitDiffView.Incoming, untracked: false);
+        Check(outgoing.Contains("+outgoing version\n") && incoming.Contains("+incoming version\n"),
+            "Incoming and outgoing diffs each compare their own branch to the common ancestor");
+        string added = await repository.DiffAsync("[draft] new.txt", GitDiffView.Changes, untracked: true);
+        Check(added.Contains("--- /dev/null") && added.Contains("+first\n") && added.Contains("+second\n"),
+            "An untracked file with a literal bracketed path appears as an addition");
+        string binary = await repository.DiffAsync("binary.bin", GitDiffView.Changes, untracked: true);
+        Check(binary.Contains("Binary files") && !binary.Contains('\0'),
+            "Binary entries display a Git summary");
+        string large = Path.Combine(diffFixture, "large.txt");
+        await File.WriteAllTextAsync(large, new string('x', 60_000));
+        string preview = await repository.DiffAsync("large.txt", GitDiffView.Changes, untracked: true);
+        Check(preview.Length < 49_000 && preview.EndsWith("[Diff preview truncated]", StringComparison.Ordinal),
+            "Large patches have a bounded preview with a truncation notice");
+    }
+
+    if (args is ["--conflict", var mergeFixture])
+    {
+        var repository = await GitRepository.FindAsync(mergeFixture) ?? throw new IOException("Expected the Git merge fixture.");
+        GitStatus diverged = await repository.StatusAsync();
+        Check(diverged is { Ahead: 1, Behind: 1, IsMerging: false, Files.Count: 0 }, "The fixture starts on a clean diverged branch");
+        await repository.MergeIncomingAsync(diverged);
+        GitStatus merging = await repository.StatusAsync();
+        string relative = "website/conflict.txt";
+        string path = Path.Combine(repository.Root, relative);
+        Check(merging.IsMerging && merging.Files.Any(file => file.Path == relative && file.Conflict),
+            "Merge incoming stops before committing and lists the conflicted file");
+        var conflicted = await TextDocument.OpenAsync(path);
+        await ExpectAsync<IOException>(() => repository.StageResolutionAsync(path, conflicted.Text),
+            "Git refuses to stage an editor resolution with markers");
+        await ExpectAsync<IOException>(() => repository.StageResolutionAsync(path),
+            "Staging a working resolution checks supported text for markers");
+        await ExpectAsync<IOException>(repository.StageAllAsync, "Stage all refuses unresolved conflicts");
+        var resolved = new StringBuilder(conflicted.Text);
+        foreach (var hunk in MergeConflicts.Parse(conflicted.Text).Hunks.Reverse())
+        {
+            resolved.Remove(hunk.Start, hunk.Length).Insert(hunk.Start, hunk.Current);
+        }
+        conflicted.Edit(resolved.ToString());
+        await conflicted.SaveAsync();
+        await ExpectAsync<IOException>(() => repository.StageResolutionAsync(path, "out of date"),
+            "Staging verifies the saved content matches the editor");
+        await repository.StageResolutionAsync(path, conflicted.Text);
+        GitStatus ready = await repository.StatusAsync();
+        Check(ready.IsMerging && ready.Files.Count == 0,
+            "A resolution matching HEAD still leaves Git ready for a merge commit");
+        await repository.CommitAsync("Resolve fixture merge");
+        GitStatus committed = await repository.StatusAsync();
+        Check(!committed.IsMerging && committed.Files.Count == 0 && committed.Behind == 0,
+            "The merge commit includes both histories and clears merge state");
+    }
+
+    foreach (string newline in new[] { "\n", "\r\n", "\r" })
+    {
+        string block = string.Join(newline, "<<<<<<<< HEAD", "current", "|||||||| base", "old",
+            "========", "incoming", ">>>>>>>> other", "");
+        string text = $"before{newline}{block}{block}after";
+        MergeConflicts conflicts = MergeConflicts.Parse(text);
+        Check(conflicts.HasMarkers && !conflicts.Incomplete && conflicts.Hunks.Count == 2 &&
+            conflicts.Hunks[0] is { } firstBlock && firstBlock.Start == ("before" + newline).Length &&
+            firstBlock.Length == block.Length && firstBlock.Current == "current" + newline &&
+            firstBlock.Incoming == "incoming" + newline && conflicts.Hunks[1].Start == firstBlock.Start + block.Length,
+            $"Conflict parser finds both diff3 blocks and preserves their offsets for {Convert.ToHexString(Encoding.UTF8.GetBytes(newline))}");
+    }
+    Check(MergeConflicts.Parse("<<<<<<< HEAD\nunfinished\n=======\n").Incomplete &&
+          MergeConflicts.Parse("orphaned\n>>>>>>> other").Incomplete &&
+          !MergeConflicts.Parse("Markdown title\n=======\n").HasMarkers,
+        "Incomplete Git markers require review while Markdown headings remain ordinary text");
+
+    foreach (bool bom in new[] { false, true })
+    {
+        foreach (string newline in new[] { "\n", "\r\n" })
+        {
+            var encoding = new UTF8Encoding(bom);
+            await File.WriteAllTextAsync(note, $"café{newline}original{newline}", encoding);
+            byte[] original = await File.ReadAllBytesAsync(note);
+            var document = await TextDocument.OpenAsync(note);
+            Check(document.Text == "café\noriginal\n" && !document.IsDirty, $"Open UTF-8 ({Describe(bom, newline)})");
+            await document.SaveAsync();
+            Check(Enumerable.SequenceEqual(original, await File.ReadAllBytesAsync(note)), "An untouched buffer preserves all bytes");
+
+            document.Edit("café\r\nedited\r\n");
+            Check(document.IsDirty, "Editing marks the buffer dirty");
+            await document.SaveAsync();
+            Check(!document.IsDirty && original.AsSpan(0, bom ? 3 : 0).SequenceEqual(encoding.GetPreamble()) &&
+                  encoding.GetPreamble().Concat(encoding.GetBytes($"café{newline}edited{newline}"))
+                      .SequenceEqual(await File.ReadAllBytesAsync(note)),
+                $"Save retains UTF-8 bytes, BOM and line endings ({Describe(bom, newline)})");
+            document.Edit("a second save\n");
+            await document.SaveAsync();
+            Check(!document.IsDirty, "The next save uses the updated file identity");
+        }
+    }
+
+    string other = Path.Combine(root, "other.txt");
+    await File.WriteAllTextAsync(other, "second buffer");
+    var workspace = new DocumentWorkspace();
+    var first = await workspace.OpenAsync(note);
+    first.Edit("unsaved first");
+    var second = await workspace.OpenAsync(other);
+    second.Edit("unsaved second");
+    Check(workspace.Buffers.Count == 2 && workspace.Active == second, "Opening two files creates two active-switchable buffers");
+    Check(await workspace.OpenAsync(note) == first && workspace.Active == first && first.IsDirty &&
+          second.IsDirty && second.Text == "unsaved second", "Reopening focuses the existing buffer and retains both edits");
+    workspace.Close(first);
+    Check(workspace.Active == second && workspace.Buffers.Count == 1, "Closing a buffer selects its neighbor");
+    await File.WriteAllTextAsync(other, "new on disk");
+    Check(await workspace.OpenAsync(other, reloadClean: true) == second && second.Text == "unsaved second",
+        "Reloading a conflicted file preserves an existing unsaved editor buffer");
+    var clean = await workspace.OpenAsync(note);
+    await File.WriteAllTextAsync(note, "updated on disk");
+    Check(await workspace.OpenAsync(note, reloadClean: true) == clean && clean.Text == "updated on disk" && !clean.IsDirty,
+        "Reloading a clean conflicted file refreshes the existing editor buffer");
+
+    var conflict = await TextDocument.OpenAsync(note);
+    conflict.Edit("pending");
+    await File.WriteAllTextAsync(note, "external change");
+    await ExpectAsync<DocumentConflictException>(conflict.SaveAsync, "External edits prevent overwrite");
+    Check(await File.ReadAllTextAsync(note) == "external change" && conflict.Text == "pending" && conflict.IsDirty,
+        "Conflict preserves disk content and the unsaved buffer");
+
+    var replaced = await TextDocument.OpenAsync(note);
+    replaced.Edit("pending");
+    File.Copy(note, other, overwrite: true);
+    File.Move(other, note, overwrite: true);
+    await ExpectAsync<DocumentConflictException>(replaced.SaveAsync, "External replacement is detected even when bytes match");
+    File.Delete(note);
+    await ExpectAsync<DocumentConflictException>(replaced.SaveAsync, "Saving a removed file preserves the buffer and reports a conflict");
+    Check(!File.Exists(note) && replaced.IsDirty, "A removed file is left removed");
+    Check(!Directory.EnumerateFiles(leaf, ".f2-*.tmp").Any(), "Save leaves no temporary files");
+
+    foreach (var (bytes, label) in new (byte[], string)[]
+    {
+        (new byte[] { 0xff, 0x00 }, "binary bytes"),
+        (new byte[] { 0x61, 0, 0x62 }, "NUL control characters"),
+        (Encoding.UTF8.GetBytes("first\r\nsecond\n"), "mixed line endings"),
+        (new byte[TextDocument.MaximumBytes + 1], "oversized files"),
+    })
+    {
+        await File.WriteAllBytesAsync(note, bytes);
+        await ExpectAsync<InvalidDataException>(() => TextDocument.OpenAsync(note), $"Opening rejects {label}");
+        Check(Enumerable.SequenceEqual(bytes, await File.ReadAllBytesAsync(note)), $"Files with {label} retain their content");
+    }
+}
+finally
+{
+    Directory.Delete(root, recursive: true);
+}
+
+static string Describe(bool bom, string newline) =>
+    $"{(bom ? "BOM" : "no BOM")}, {(newline == "\r\n" ? "CRLF" : "LF")}";
+
+static async Task<List<BrowserEntry>> ListAsync(string path)
+{
+    List<BrowserEntry> all = [];
+    await foreach (var batch in FolderReader.ReadAsync(path))
+    {
+        all.AddRange(batch);
+    }
+    return all;
+}
+
+static void Check(bool condition, string name)
+{
+    if (!condition)
+    {
+        throw new InvalidOperationException(name);
+    }
+    Console.WriteLine($"PASS  {name}");
+}
+
+static void Expect<T>(Action action, string name) where T : Exception
+{
+    try { action(); }
+    catch (T) { Check(true, name); return; }
+    Check(false, name);
+}
+
+static async Task ExpectAsync<T>(Func<Task> action, string name) where T : Exception
+{
+    try { await action(); }
+    catch (T) { Check(true, name); return; }
+    Check(false, name);
+}

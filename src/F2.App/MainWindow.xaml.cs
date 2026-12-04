@@ -1,0 +1,404 @@
+using F2.Core;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+using Windows.Graphics;
+using Windows.System;
+
+namespace F2.App;
+
+public sealed partial class MainWindow : Window
+{
+    private readonly DocumentWorkspace workspace = new();
+    private readonly Dictionary<TabViewItem, BufferView> views = [];
+    private bool busy;
+    private bool canClose;
+    private bool editorOpen;
+    private double editorWidth = 450;
+    private string? editorMessage;
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        AppWindow.Resize(new SizeInt32(1150, 730));
+        AppWindow.SetIcon("shell32.dll,-4");
+        AppWindow.Closing += WindowClosing;
+        Closed += (_, _) => Browser.Stop();
+        Browser.OwnerId = AppWindow.Id;
+        Browser.ShellOwner = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        Activated += (_, args) =>
+        {
+            if (args.WindowActivationState != WindowActivationState.Deactivated)
+            {
+                Browser.RefreshClipboard();
+                Browser.MarkGitChanged();
+            }
+        };
+        Browser.HasOpenDocuments = sources => workspace.Buffers.Any(buffer =>
+            sources.Any(source => LocalPaths.Chain(source, buffer.Path).Count > 0));
+        Browser.OpenDocument += OpenDocument;
+        Browser.OpenConflictDocument += OpenConflictDocument;
+        Browser.GitStatusChanged += UpdateConflictPanel;
+        Browser.GitPreviewChanged += UpdateGitPreview;
+        Browser.IsEditorBusy = () => busy;
+        Browser.HasUnsavedDocuments = () => workspace.Buffers.Any(buffer => buffer.IsDirty);
+        Browser.ItemMoved += (source, destination) =>
+        {
+            workspace.ApplyMove(source, destination);
+            UpdateEditorStatus();
+        };
+        Root.SizeChanged += (_, _) => UpdateEditorLayout();
+
+        var save = new KeyboardAccelerator { Key = VirtualKey.S, Modifiers = VirtualKeyModifiers.Control };
+        save.Invoked += async (_, args) =>
+        {
+            args.Handled = true;
+            await SaveActiveAsync();
+        };
+        Root.KeyboardAccelerators.Add(save);
+
+        Root.Loaded += OpenStartingFolder;
+    }
+
+    private async void OpenStartingFolder(object sender, RoutedEventArgs args)
+    {
+        Root.Loaded -= OpenStartingFolder;
+        await Browser.OpenInitialFolderAsync(Environment.GetCommandLineArgs().ElementAtOrDefault(1));
+    }
+
+    private async void OpenDocument(string path) => await OpenDocumentAsync(path, resolve: Browser.HasGitConflict(path));
+
+    private async void OpenConflictDocument(string path) => await OpenDocumentAsync(path, resolve: true);
+
+    private async Task OpenDocumentAsync(string path, bool resolve)
+    {
+        if (busy || Browser.IsTransferring)
+        {
+            return;
+        }
+
+        if (diffOpen)
+        {
+            Browser.DismissGitPreview();
+        }
+        busy = true;
+        try
+        {
+            TextDocument? existing = workspace.Buffers.FirstOrDefault(buffer => LocalPaths.Comparer.Equals(buffer.Path, path));
+            BufferView? previous = views.Values.FirstOrDefault(view => view.Document == existing);
+            if (previous is not null)
+            {
+                previous.Editor.IsReadOnly = true;
+            }
+            TextDocument document;
+            try
+            {
+                document = await workspace.OpenAsync(path, reloadClean: resolve);
+            }
+            finally
+            {
+                if (previous is not null)
+                {
+                    previous.Editor.IsReadOnly = false;
+                }
+            }
+
+            BufferView view = previous ?? AddTab(document);
+            if (previous is not null && resolve && !document.IsDirty)
+            {
+                view.Editor.Text = ToEditorText(document.Text);
+            }
+            view.ConflictRequested |= resolve;
+            if (resolve)
+            {
+                view.ConflictIndex = 0;
+            }
+            editorMessage = null;
+            Tabs.SelectedItem = view.Tab;
+            SetEditorOpen(true);
+            view.Editor.Focus(FocusState.Programmatic);
+            if (resolve)
+            {
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (ActiveView == view)
+                    {
+                        SelectConflict(view);
+                    }
+                });
+            }
+        }
+        catch (Exception error) when (BrowserPane.IsFileError(error) || error is InvalidDataException)
+        {
+            string message = $"Could not open file: {error.Message}";
+            if (editorOpen)
+            {
+                editorMessage = message;
+            }
+            else
+            {
+                Browser.ShowNotice(message);
+            }
+        }
+        finally
+        {
+            busy = false;
+            UpdateEditorStatus();
+        }
+    }
+
+    private BufferView AddTab(TextDocument document)
+    {
+        var editor = new TextBox
+        {
+            AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
+            Text = ToEditorText(document.Text),
+            FontFamily = new FontFamily("Cascadia Mono, Consolas"), FontSize = 14,
+            HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch,
+            VerticalContentAlignment = VerticalAlignment.Top, PlaceholderText = "Empty file"
+        };
+        ScrollViewer.SetHorizontalScrollMode(editor, ScrollMode.Disabled);
+        ScrollViewer.SetHorizontalScrollBarVisibility(editor, ScrollBarVisibility.Disabled);
+        ScrollViewer.SetVerticalScrollBarVisibility(editor, ScrollBarVisibility.Auto);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(editor, $"Edit {document.Name}");
+        var header = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis };
+        var tab = new TabViewItem { Header = header, Content = editor };
+        var view = new BufferView(document, tab, editor, header);
+        views.Add(tab, view);
+        UpdateTab(view);
+        editor.TextChanged += (_, _) =>
+        {
+            document.Edit(editor.Text);
+            UpdateTab(view);
+            editorMessage = null;
+            UpdateEditorStatus();
+        };
+        Tabs.TabItems.Add(tab);
+        return view;
+    }
+
+    private void TabChanged(object sender, SelectionChangedEventArgs args)
+    {
+        if (Tabs.SelectedItem is TabViewItem tab && views.TryGetValue(tab, out var view))
+        {
+            workspace.Activate(view.Document);
+            editorMessage = null;
+            UpdateEditorStatus();
+        }
+    }
+
+    private async void SaveClicked(object sender, RoutedEventArgs args) => await SaveActiveAsync();
+
+    private async Task SaveActiveAsync()
+    {
+        if (busy || diffOpen || Browser.IsTransferring || workspace.Active is not { IsDirty: true } document)
+        {
+            return;
+        }
+
+        busy = true;
+        try
+        {
+            await SaveAsync(document);
+        }
+        finally
+        {
+            busy = false;
+            UpdateEditorStatus();
+        }
+    }
+
+    private async Task<bool> SaveAsync(TextDocument document)
+    {
+        BufferView view = views.Values.First(view => view.Document == document);
+        view.Editor.IsReadOnly = true;
+        editorMessage = "Saving…";
+        UpdateEditorStatus();
+        try
+        {
+            await Task.Run(document.SaveAsync);
+            editorMessage = $"Saved {document.Name}";
+            Browser.MarkGitChanged();
+            UpdateTab(view);
+            return true;
+        }
+        catch (Exception error) when (BrowserPane.IsFileError(error) || error is InvalidDataException)
+        {
+            editorMessage = $"Could not save: {error.Message}";
+            return false;
+        }
+        finally
+        {
+            view.Editor.IsReadOnly = false;
+            UpdateEditorStatus();
+        }
+    }
+
+    private async void CloseTabRequested(TabView sender, TabViewTabCloseRequestedEventArgs args)
+    {
+        if (busy || Browser.IsTransferring || args.Tab is not TabViewItem tab || !views.TryGetValue(tab, out var view))
+        {
+            return;
+        }
+
+        busy = true;
+        UpdateEditorStatus();
+        try
+        {
+            if (await ConfirmCloseAsync(view.Document))
+            {
+                workspace.Close(view.Document);
+                views.Remove(tab);
+                Tabs.TabItems.Remove(tab);
+                if (workspace.Active is { } active)
+                {
+                    Tabs.SelectedItem = views.Values.First(view => view.Document == active).Tab;
+                }
+                else
+                {
+                    SetEditorOpen(false);
+                }
+                editorMessage = null;
+            }
+        }
+        finally
+        {
+            busy = false;
+            UpdateEditorStatus();
+        }
+    }
+
+    private async void WindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
+    {
+        if (Browser.IsTransferring)
+        {
+            args.Cancel = true;
+            return;
+        }
+
+        if (canClose || (!busy && !workspace.Buffers.Any(buffer => buffer.IsDirty)))
+        {
+            return;
+        }
+
+        args.Cancel = true;
+        if (busy)
+        {
+            return;
+        }
+
+        busy = true;
+        try
+        {
+            SetEditorOpen(true);
+            foreach (TextDocument document in workspace.Buffers.Where(buffer => buffer.IsDirty))
+            {
+                Tabs.SelectedItem = views.Values.First(view => view.Document == document).Tab;
+                if (!await ConfirmCloseAsync(document))
+                {
+                    return;
+                }
+            }
+
+            canClose = true;
+            Close();
+        }
+        finally
+        {
+            busy = false;
+            if (!canClose)
+            {
+                UpdateEditorStatus();
+            }
+        }
+    }
+
+    private async Task<bool> ConfirmCloseAsync(TextDocument document)
+    {
+        if (!document.IsDirty)
+        {
+            return true;
+        }
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Root.XamlRoot,
+            Title = $"Save changes to {document.Name}?",
+            Content = document.Path,
+            PrimaryButtonText = "Save",
+            SecondaryButtonText = "Discard",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        return await dialog.ShowAsync() switch
+        {
+            ContentDialogResult.Primary => await SaveAsync(document),
+            ContentDialogResult.Secondary => true,
+            _ => false,
+        };
+    }
+
+    private static void UpdateTab(BufferView view)
+    {
+        string title = view.Document.IsDirty ? $"{view.Document.Name} •" : view.Document.Name;
+        view.Header.Text = title;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(view.Tab, title);
+    }
+
+    private void UpdateEditorStatus()
+    {
+        TextDocument? active = workspace.Active;
+        foreach (BufferView view in views.Values)
+        {
+            view.Header.FontWeight = view.Document == active
+                ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
+        }
+
+        SaveButton.IsEnabled = !busy && active?.IsDirty == true;
+        DocumentPath.Text = active?.Path ?? "";
+        ToolTipService.SetToolTip(DocumentPath, active?.Path);
+        EditorStatus.Text = editorMessage ?? (active?.IsDirty == true ? "Unsaved changes" : "");
+        UpdateConflictPanel();
+    }
+
+    private void ShowEditor(object sender, RoutedEventArgs args)
+    {
+        Browser.DismissGitPreview();
+        SetEditorOpen(true);
+    }
+    private void HideEditor(object sender, RoutedEventArgs args) => SetEditorOpen(false);
+
+    private void SetEditorOpen(bool open)
+    {
+        editorOpen = open;
+        UpdateEditorLayout();
+    }
+
+    private void UpdateEditorLayout()
+    {
+        ShowEditorButton.Visibility = (!editorOpen || diffOpen) && workspace.Buffers.Count > 0
+            ? Visibility.Visible : Visibility.Collapsed;
+        EditorPanel.Visibility = editorOpen && !diffOpen ? Visibility.Visible : Visibility.Collapsed;
+        DiffPanel.Visibility = diffOpen ? Visibility.Visible : Visibility.Collapsed;
+        EditorSplitter.Visibility = editorOpen || diffOpen ? Visibility.Visible : Visibility.Collapsed;
+        double available = Math.Max(200, Root.ActualWidth - 400);
+        EditorColumn.Width = new GridLength(editorOpen || diffOpen ? Math.Min(editorWidth, available) : 0);
+    }
+
+    private void ResizeEditor(object sender, DragDeltaEventArgs args)
+    {
+        editorWidth = Math.Clamp(EditorColumn.Width.Value - args.HorizontalChange, 200, Math.Max(200, Root.ActualWidth - 400));
+        UpdateEditorLayout();
+    }
+
+    private sealed record BufferView(TextDocument Document, TabViewItem Tab, TextBox Editor, TextBlock Header)
+    {
+        public bool ConflictRequested { get; set; }
+        public int ConflictIndex { get; set; }
+        public string? AnalyzedText { get; set; }
+        public MergeConflicts? Conflicts { get; set; }
+    }
+}
