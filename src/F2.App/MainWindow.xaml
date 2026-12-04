@@ -116,6 +116,21 @@
                     </StackPanel>
                     <Button Grid.Column="1" Content="Close" Click="CloseDiff" AutomationProperties.Name="Close diff preview" />
                 </Grid>
+                <Grid x:Name="GitImageDiff" Grid.Row="1" ColumnSpacing="8" Visibility="Collapsed">
+                    <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition /></Grid.ColumnDefinitions>
+                    <Grid>
+                        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition /></Grid.RowDefinitions>
+                        <TextBlock Text="Before" FontWeight="SemiBold" Margin="0,0,0,6" />
+                        <Image x:Name="GitBeforeImage" Grid.Row="1" Stretch="Uniform" AutomationProperties.Name="Image before changes" />
+                        <TextBlock x:Name="GitBeforeMissing" Grid.Row="1" Text="Preview unavailable" TextWrapping="Wrap" />
+                    </Grid>
+                    <Grid Grid.Column="1">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition /></Grid.RowDefinitions>
+                        <TextBlock Text="After" FontWeight="SemiBold" Margin="0,0,0,6" />
+                        <Image x:Name="GitAfterImage" Grid.Row="1" Stretch="Uniform" AutomationProperties.Name="Image after changes" />
+                        <TextBlock x:Name="GitAfterMissing" Grid.Row="1" Text="Preview unavailable" TextWrapping="Wrap" />
+                    </Grid>
+                </Grid>
                 <ScrollViewer x:Name="DiffScroll" Grid.Row="1" Padding="5,0" HorizontalScrollMode="Disabled"
                               HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
                     <TextBlock x:Name="DiffText" FontFamily="Cascadia Mono, Consolas" FontSize="13"

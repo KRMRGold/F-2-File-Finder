@@ -26,6 +26,7 @@ public sealed partial class BrowserPane
             async () => await LaunchAsync(entry.Path, OpenInShell)));
         menu.Items.Add(FileCommand("Open containing folder in Terminal", "\uE756", "",
             async () => await LaunchAsync(Path.GetDirectoryName(entry.Path)!, OpenTerminal)));
+        AddGitBashCommand(menu, Path.GetDirectoryName(entry.Path)!, "Open containing folder in Git Bash");
     }
 
     private void AddFolderOpenCommands(MenuFlyout menu, string folder)
@@ -35,7 +36,25 @@ public sealed partial class BrowserPane
             async () => await LaunchAsync(folder, OpenInShell)));
         menu.Items.Add(FileCommand("Open in Terminal", "\uE756", "",
             async () => await LaunchAsync(folder, OpenTerminal)));
+        AddGitBashCommand(menu, folder, "Open in Git Bash");
     }
+
+    private void AddGitBashCommand(MenuFlyout menu, string folder, string label)
+    {
+        string? bash = new[]
+        {
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Git", "git-bash.exe"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Git", "git-bash.exe"),
+        }.FirstOrDefault(File.Exists);
+        menu.Items.Add(FileCommand(label, "\uE756", "", async () => await LaunchAsync(folder, directory =>
+        {
+            var start = new ProcessStartInfo(bash!) { WorkingDirectory = directory, UseShellExecute = false };
+            start.ArgumentList.Add($"--cd={directory}");
+            using var process = Process.Start(start);
+        }), bash is not null));
+    }
+
+    internal Task OpenDefaultAsync(string path) => LaunchAsync(path, OpenInShell);
 
     private async Task LaunchAsync(string path, Action<string> launch)
     {

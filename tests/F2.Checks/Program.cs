@@ -285,6 +285,23 @@ try
           gitPaths.Get(Path.Combine(gitRoot, "draft.txt"), false) == GitPathState.Untracked,
         "Git marks stay on affected paths and distinguish untracked files");
 
+    string projects = Directory.CreateDirectory(Path.Combine(root, "projects")).FullName;
+    string firstRepo = Directory.CreateDirectory(Path.Combine(projects, "first")).FullName;
+    string gitMetadata = Directory.CreateDirectory(Path.Combine(firstRepo, ".git")).FullName;
+    Directory.CreateDirectory(Path.Combine(gitMetadata, "ignored", ".git"));
+    string secondRepo = Directory.CreateDirectory(Path.Combine(projects, "second")).FullName;
+    Directory.CreateDirectory(Path.Combine(secondRepo, ".git"));
+    string nestedRepo = Directory.CreateDirectory(Path.Combine(firstRepo, "nested")).FullName;
+    File.WriteAllText(Path.Combine(nestedRepo, ".git"), "gitdir: disposable-test-marker");
+    var discovered = GitRepositoryDiscovery.Scan([projects, firstRepo]);
+    Check(!discovered.Incomplete && discovered.Roots.ToHashSet(LocalPaths.Comparer).SetEquals([firstRepo, secondRepo, nestedRepo]),
+        "Git discovery finds directory and file markers, skips Git metadata, and deduplicates overlapping locations");
+    Check(GitRepositoryDiscovery.Scan([projects], directoryLimit: 1) is { Incomplete: true, Roots.Count: 0 },
+        "Git discovery reports an incomplete scan when it reaches the directory limit");
+    var partial = GitRepositoryDiscovery.Scan([projects], directoryLimit: 3);
+    Check(partial.Incomplete && partial.Roots.ToHashSet(LocalPaths.Comparer).SetEquals([firstRepo, secondRepo]),
+        "A bounded Git scan prioritizes nearby sibling repositories over deeper folders");
+
     if (args.Length == 1)
     {
         GitRepository repository = await GitRepository.FindAsync(args[0]) ??
@@ -315,6 +332,29 @@ try
             "Stage all stages every working tree change, including untracked files and tracked deletions");
     }
 
+    if (args is ["--overview-sync", var projectsFixture])
+    {
+        var outgoing = await GitRepository.FindAsync(Path.Combine(projectsFixture, "outgoing")) ??
+            throw new IOException("Expected the outgoing Git fixture.");
+        var incoming = await GitRepository.FindAsync(Path.Combine(projectsFixture, "incoming")) ??
+            throw new IOException("Expected the incoming Git fixture.");
+        GitStatus local = await outgoing.StatusAsync();
+        Check(local is { Ahead: 1, Behind: 0, Files.Count: 0 }, "An unpushed local commit shows as outgoing");
+        await outgoing.PushAsync(local);
+        Check(await outgoing.StatusAsync() is { Ahead: 0, Behind: 0 }, "Push clears the outgoing count");
+        GitStatus cached = await incoming.StatusAsync();
+        Check(cached is { Ahead: 0, Behind: 0 }, "Status uses existing tracking refs before an explicit fetch");
+        await incoming.FetchAsync(cached.Branch);
+        GitStatus fetched = await incoming.StatusAsync();
+        Check(fetched is { Ahead: 0, Behind: 1, Files.Count: 0 } && fetched.Head == cached.Head &&
+              !File.Exists(Path.Combine(incoming.Root, "update.txt")),
+            "Fetch reveals incoming commits without changing working files or the current commit");
+        await incoming.PullAsync(fetched);
+        Check(await incoming.StatusAsync() is { Ahead: 0, Behind: 0, Files.Count: 0 } &&
+              File.Exists(Path.Combine(incoming.Root, "update.txt")),
+            "Pull applies the incoming commit and clears the incoming count");
+    }
+
     if (args is ["--diff", var diffFixture])
     {
         var repository = await GitRepository.FindAsync(diffFixture) ?? throw new IOException("Expected the Git diff fixture.");
@@ -339,6 +379,30 @@ try
         string preview = await repository.DiffAsync("large.txt", GitDiffView.Changes, untracked: true);
         Check(preview.Length < 49_000 && preview.EndsWith("[Diff preview truncated]", StringComparison.Ordinal),
             "Large patches have a bounded preview with a truncation notice");
+    }
+
+    if (args is ["--rebase", var rebaseFixture])
+    {
+        var repository = await GitRepository.FindAsync(rebaseFixture) ?? throw new IOException("Expected a rebase fixture.");
+        GitStatus initial = await repository.StatusAsync();
+        Check(initial is { Ahead: 1, Behind: 1, UpstreamTip: not null }, "Rebase preview has a pinned incoming tip and commit counts");
+        GitImagePair stagedImage = await repository.ImageDiffAsync("asset.png", GitDiffView.Outgoing, CancellationToken.None);
+        Check(stagedImage.Before is [1, 2, 3] && stagedImage.After is [4, 5, 6],
+            "Image comparisons preserve bytes in both Git revisions");
+        await repository.RebaseIncomingAsync(initial);
+        GitStatus firstConflict = await repository.StatusAsync();
+        Check(firstConflict.IsRebasing && firstConflict.Files.Any(file => file.Conflict), "A conflicted rebase remains open for resolution");
+        await repository.AbortRebaseAsync();
+        GitStatus aborted = await repository.StatusAsync();
+        Check(!aborted.IsRebasing && aborted.Head == initial.Head, "Aborting a rebase restores the original branch tip");
+        await repository.RebaseIncomingAsync(aborted);
+        string filePath = Path.Combine(repository.Root, "sample.txt");
+        await File.WriteAllTextAsync(filePath, "Resolved");
+        await repository.StageResolutionAsync(filePath);
+        await repository.ContinueRebaseAsync();
+        GitStatus finished = await repository.StatusAsync();
+        Check(!finished.IsRebasing && finished is { Ahead: 1, Behind: 0 } && finished.Files.Count == 0,
+            "Continuing a resolved rebase completes without a terminal editor");
     }
 
     if (args is ["--conflict", var mergeFixture])

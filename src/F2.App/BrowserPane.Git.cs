@@ -9,17 +9,17 @@ namespace F2.App;
 public sealed partial class BrowserPane
 {
     private GitRepository? gitRepository;
-    private readonly HashSet<string> enabledGitRoots = new(LocalPaths.Comparer);
+    private string? selectedGitRoot;
+    private string? GitLocation => selectedGitRoot ?? navigation.Active?.Path;
     private string? pendingGitRoot;
     private GitStatus? gitStatus;
     private CancellationTokenSource? gitRead;
     private CancellationTokenSource? gitDiffRead;
     private string? gitFolder;
-    private HashSet<string> gitColumns = new(LocalPaths.Comparer);
     private GitPathStatus gitPaths = new();
-    private bool gitStale;
     private bool gitWriting;
     private bool updatingGitFiles;
+    private readonly HashSet<string> collapsedGitGroups = new(StringComparer.Ordinal);
     internal Func<bool>? HasUnsavedDocuments { get; set; }
     internal event Action<string>? OpenConflictDocument;
     internal event Action? GitStatusChanged;
@@ -33,58 +33,59 @@ public sealed partial class BrowserPane
         GitPanel.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         if (visible)
         {
-            if (GitFileView.SelectedIndex < 0)
+            if (GitFileView.SelectedItem is null)
             {
-                GitFileView.SelectedIndex = 0;
+                GitFileView.SelectedItem = GitChangesView;
             }
-            UpdateGitFolder(navigation.Active?.Path, force: true);
+            if (gitOverviewMode)
+            {
+                ShowRepositoryOverview();
+            }
+            else
+            {
+                UpdateGitFolder(GitLocation);
+            }
         }
         else
         {
+            gitRead?.Cancel();
             DismissGitPreview();
         }
     }
 
-    private void RefreshGit(object sender, RoutedEventArgs args) => UpdateGitFolder(navigation.Active?.Path, force: true);
+    private void RefreshGit(object sender, RoutedEventArgs args) => UpdateGitFolder(GitLocation, force: true);
 
-    internal void MarkGitChanged()
-    {
-        gitStale = true;
-        ScheduleRender(immediate: true);
-    }
+    internal void RefreshAfterFileChange() => ScheduleRender(immediate: true);
 
     private void UpdateGitFolder(string? folder, bool force = false)
     {
-        if (stopped || gitWriting || IsTransferring || folder is null)
+        folder = selectedGitRoot ?? folder;
+        if (stopped || gitWriting || IsTransferring || gitOverviewMode || GitPanel.Visibility != Visibility.Visible || folder is null)
         {
             return;
         }
 
-        var columns = navigation.Columns.Select(column => column.Path).ToHashSet(LocalPaths.Comparer);
-        if (force || gitStale || !LocalPaths.Comparer.Equals(gitFolder, folder) || !gitColumns.SetEquals(columns))
+        if (force || !LocalPaths.Comparer.Equals(gitFolder, folder))
         {
-            gitStale = false;
-            _ = LoadGitAsync(folder, columns);
+            _ = LoadGitAsync(folder);
         }
     }
 
-    private async Task LoadGitAsync(string folder, HashSet<string> columns, string? notice = null)
+    private async Task LoadGitAsync(string folder, string? notice = null)
     {
         gitFolder = folder;
-        gitColumns = columns;
         gitRead?.Cancel();
         using var read = new CancellationTokenSource();
         gitRead = read;
         UpdateGitButtons();
-        if (notice is null)
+        if (notice is null && gitStatus is null)
         {
-            GitFeedback.Text = "Checking Git status…";
+            GitFeedback.Text = "Reading local status…";
         }
 
         try
         {
-            var enabled = enabledGitRoots.ToHashSet(LocalPaths.Comparer);
-            GitBrowserState result = await Task.Run(() => ReadGitColumnsAsync(folder, columns, enabled, read.Token), read.Token);
+            GitBrowserState result = await Task.Run(() => ReadGitRepositoryAsync(folder, read.Token), read.Token);
             if (read.IsCancellationRequested)
             {
                 return;
@@ -97,22 +98,26 @@ public sealed partial class BrowserPane
             pendingGitRoot = result.PendingRoot;
             gitRepository = result.Repository;
             gitStatus = result.Status;
-            gitPaths = result.Paths;
+            if (result.Root is { } root)
+            {
+                overviewRows[root] = MakeOverviewRow(root, result.Status, result.Error);
+            }
             GitFeedback.Text = string.Join(" ", new[] { notice, result.Error }.OfType<string>());
             if (GitFeedback.Text.Length == 0)
             {
                 GitFeedback.Text = gitStatus switch
                 {
                     { } status when status.Files.Any(file => file.Conflict) =>
-                        "Select a conflicted file and choose Resolve in editor.",
+                        "Open a conflicted file with Resolve, then save and stage your resolution.",
+                    { IsRebasing: true } => "Review the staged resolution, then continue the rebase.",
                     { IsMerging: true } => "Conflicts cleared. Review staged files and commit the merge.",
-                    { Ahead: > 0, Behind: > 0, Files.Count: 0 } => "Review Incoming, then choose Merge incoming.",
+                    { Ahead: > 0, Behind: > 0, Files.Count: 0 } => "Review Incoming, then merge or rebase.",
                     { Ahead: > 0, Behind: > 0 } => "Commit or stash working changes before merging incoming commits.",
                     _ => "",
                 };
             }
             ShowGitStatus();
-            GitStatusChanged?.Invoke();
+            UpdateGitPathBadges();
             ScheduleRender(immediate: true);
         }
         catch (OperationCanceledException) when (read.IsCancellationRequested)
@@ -123,59 +128,33 @@ public sealed partial class BrowserPane
             if (gitRead == read)
             {
                 gitRead = null;
+                if (read.IsCancellationRequested)
+                {
+                    gitFolder = null;
+                }
                 UpdateGitButtons();
             }
         }
     }
 
-    private static async Task<GitBrowserState> ReadGitColumnsAsync(string active, HashSet<string> columns,
-        HashSet<string> enabled, CancellationToken token)
+    private static async Task<GitBrowserState> ReadGitRepositoryAsync(string folder, CancellationToken token)
     {
-        var paths = new GitPathStatus();
-        var statuses = new Dictionary<string, GitStatus>(LocalPaths.Comparer);
-        var result = new GitBrowserState(paths, null, null, null, null);
-        foreach (string folder in columns.Prepend(active).Distinct(LocalPaths.Comparer))
+        string? root = null;
+        try
         {
-            bool isActive = LocalPaths.Comparer.Equals(folder, active);
-            try
-            {
-                token.ThrowIfCancellationRequested();
-                string? root = GitRepository.FindWorkingTreeRoot(folder);
-                if (root is null)
-                {
-                    continue;
-                }
-                if (!enabled.Contains(root))
-                {
-                    if (isActive)
-                    {
-                        result = result with { PendingRoot = root };
-                    }
-                    continue;
-                }
+            token.ThrowIfCancellationRequested();
+            root = GitRepository.FindWorkingTreeRoot(folder);
+            if (root is null) return new GitBrowserState(null, null, null, null, null);
+            if (!IsGitEnabled(root)) return new GitBrowserState(root, null, null, null, root);
 
-                GitRepository repository = await OpenEnabledGitAsync(root, token).ConfigureAwait(false);
-
-                if (!statuses.TryGetValue(repository.Root, out GitStatus? status))
-                {
-                    status = await repository.StatusAsync(token).ConfigureAwait(false);
-                    statuses.Add(repository.Root, status);
-                    paths.Add(repository.Root, status);
-                }
-                if (isActive)
-                {
-                    result = result with { Repository = repository, Status = status };
-                }
-            }
-            catch (Exception error) when (IsFileError(error))
-            {
-                if (isActive)
-                {
-                    result = result with { Error = error.Message };
-                }
-            }
+            var repository = await OpenEnabledGitAsync(root, token).ConfigureAwait(false);
+            GitStatus status = await repository.StatusAsync(token).ConfigureAwait(false);
+            return new GitBrowserState(root, repository, status, null, null);
         }
-        return result;
+        catch (Exception error) when (IsFileError(error))
+        {
+            return new GitBrowserState(root, null, null, error.Message, null);
+        }
     }
 
     private static async Task<GitRepository> OpenEnabledGitAsync(string root, CancellationToken token = default)
@@ -201,7 +180,7 @@ public sealed partial class BrowserPane
             Title = "Enable Git for this repository?",
             Content = new TextBlock
             {
-                Text = $"{root}\n\nGit can run programs configured by the repository. Enable it only for folders you trust. This choice lasts until F-2 closes.",
+                Text = $"{root}\n\nGit can run programs configured by the repository. Enable it only for folders you trust. F-2 will remember this choice for this repository.",
                 TextWrapping = TextWrapping.Wrap,
             },
             PrimaryButtonText = "Enable Git",
@@ -210,12 +189,19 @@ public sealed partial class BrowserPane
         };
         if (await dialog.ShowAsync() == ContentDialogResult.Primary && !stopped)
         {
-            enabledGitRoots.Add(root);
-            UpdateGitFolder(navigation.Active?.Path, force: true);
+            try
+            {
+                await Task.Run(() => RememberGitRepository(root));
+                UpdateGitFolder(GitLocation, force: true);
+            }
+            catch (Exception error) when (IsFileError(error))
+            {
+                GitFeedback.Text = $"Could not remember repository. {error.Message}";
+            }
         }
     }
 
-    private sealed record GitBrowserState(GitPathStatus Paths, GitRepository? Repository, GitStatus? Status,
+    private sealed record GitBrowserState(string? Root, GitRepository? Repository, GitStatus? Status,
         string? Error, string? PendingRoot);
 
     private void ShowGitStatus()
@@ -226,30 +212,19 @@ public sealed partial class BrowserPane
             found ? Visibility.Visible : Visibility.Collapsed;
         if (gitRepository is { } repository && gitStatus is { } status)
         {
-            GitBranch.Text = $"{FolderName(repository.Root)} · {(status.Detached ? "Detached HEAD" : status.Branch)}";
+            GitBranch.Text = $"{FolderName(repository.Root)} · {(status.Detached ? "Detached HEAD" : status.Branch)} ▾";
             ToolTipService.SetToolTip(GitBranch, repository.Root);
-            GitTracking.Text = status.IsMerging ? "Merge in progress" : status.Upstream is null ? "No tracked branch"
-                : $"{status.Upstream}   ↑ {status.Ahead:N0} to push   ↓ {status.Behind:N0} to pull";
+            GitTracking.Text = status.IsRebasing ? "Rebase in progress" : status.IsMerging ? "Merge in progress" : status.Upstream is null ? "No tracked branch"
+                : $"{status.Upstream}  ·  {status.Behind:N0} incoming  ·  {status.Ahead:N0} outgoing";
             ToolTipService.SetToolTip(GitTracking, GitTracking.Text);
-            int view = Math.Max(0, GitFileView.SelectedIndex);
-            updatingGitFiles = true;
-            try
-            {
-                GitFileView.SelectedIndex = -1;
-                GitChangesView.Content = $"Changes ({status.Files.Count(file => file.IsChanged):N0})";
-                GitStagedView.Content = $"Staged ({status.Files.Count(file => file.IsStaged):N0})";
-                GitOutgoingView.Content = $"Outgoing ({status.Outgoing.Count:N0})";
-                GitIncomingView.Content = $"Incoming ({status.Incoming.Count:N0})";
-                GitFileView.SelectedIndex = view;
-            }
-            finally
-            {
-                updatingGitFiles = false;
-            }
+            GitChangesView.Text = $"Changes ({status.Files.Count(file => file.IsChanged):N0})";
+            GitStagedView.Text = $"Staged ({status.Files.Count(file => file.IsStaged):N0})";
+            GitIncomingView.Text = $"Incoming ({status.Behind:N0})";
+            GitOutgoingView.Text = $"Outgoing ({status.Ahead:N0})";
         }
         else
         {
-            GitBranch.Text = "Git";
+            GitBranch.Text = pendingGitRoot is { } pending ? FolderName(pending) + " ▾" : "Choose repository ▾";
             GitTracking.Text = pendingGitRoot is not null ? $"Git is off for {FolderName(pendingGitRoot)}"
                 : GitFeedback.Text.Length == 0 ? "This folder is outside a Git repository" : "";
         }
@@ -258,49 +233,76 @@ public sealed partial class BrowserPane
 
     private void ShowGitFiles()
     {
-        string? selected = (GitFiles.SelectedItem as GitDisplayFile)?.Path;
+        var selected = GitFiles.SelectedItem as GitDisplayFile;
         GitDisplayFile[] rows = [];
         if (gitStatus is { } status)
         {
-            rows = GitFileView.SelectedIndex switch
+            rows = GitFileView.SelectedItem switch
             {
-                1 => status.Files.Where(file => file.IsStaged).Select(file => Describe(file, staged: true)).ToArray(),
-                2 => status.Outgoing.Select(path => new GitDisplayFile(path, "Outgoing")).ToArray(),
-                3 => status.Incoming.Select(path => new GitDisplayFile(path, "Incoming")).ToArray(),
-                _ => status.Files.Where(file => file.IsChanged).OrderByDescending(file => file.Conflict)
-                    .Select(file => Describe(file, staged: false)).ToArray(),
+                var item when item == GitStagedView => status.Files.Where(file => file.IsStaged).Select(file => Describe(file, GitDiffView.Staged)).ToArray(),
+                var item when item == GitOutgoingView => status.Outgoing.Select(path => new GitDisplayFile(path, "Outgoing", GitDiffView.Outgoing)).ToArray(),
+                var item when item == GitIncomingView => status.Incoming.Select(path => new GitDisplayFile(path, "Incoming", GitDiffView.Incoming)).ToArray(),
+                _ => BuildGitOverview(status),
             };
         }
         updatingGitFiles = true;
         try
         {
             GitFiles.ItemsSource = rows;
-            GitFiles.SelectedItem = rows.FirstOrDefault(row => StringComparer.Ordinal.Equals(row.Path, selected));
+            GitFiles.SelectedItem = rows.FirstOrDefault(row => row.Group is null && selected is not null &&
+                row.Path == selected.Path && row.View == selected.View);
         }
         finally
         {
             updatingGitFiles = false;
         }
-        GitNoFiles.Text = rows.Length == 0 ? GitFileView.SelectedIndex switch
+        GitNoFiles.Text = rows.Length == 0 ? GitFileView.SelectedItem switch
         {
-            1 => "Nothing staged",
-            2 => "No outgoing files",
-            3 => "No incoming files",
+            var item when item == GitStagedView => "Nothing staged",
+            var item when item == GitOutgoingView => "No outgoing files",
+            var item when item == GitIncomingView => "No incoming files",
             _ => "No working tree changes",
         } : "";
         UpdateGitButtons();
         _ = ShowGitPreviewAsync();
     }
 
-    private static GitDisplayFile Describe(GitChange file, bool staged) =>
-        new(file.Path, file.Conflict ? "Conflict" : (staged ? file.Index : file.Worktree) switch
+    private GitDisplayFile[] BuildGitOverview(GitStatus status)
+    {
+        var rows = new List<GitDisplayFile>();
+        AddGroup("Conflicts", status.Files.Where(file => file.Conflict), GitDiffView.Changes);
+        AddGroup("Staged", status.Files.Where(file => file.IsStaged), GitDiffView.Staged);
+        AddGroup("Unstaged", status.Files.Where(file => file.IsChanged && !file.Conflict), GitDiffView.Changes);
+        return rows.ToArray();
+
+        void AddGroup(string label, IEnumerable<GitChange> files, GitDiffView view)
+        {
+            var entries = files.Select(file => Describe(file, view)).ToArray();
+            if (entries.Length == 0 && label == "Conflicts") return;
+            bool collapsed = collapsedGitGroups.Contains(label);
+            rows.Add(new("", $"{(collapsed ? "▸" : "▾")}  {label} ({entries.Length})", view, Group: label));
+            if (!collapsed) rows.AddRange(entries);
+        }
+    }
+
+    private void ToggleGitGroup(object sender, RoutedEventArgs args)
+    {
+        if (sender is FrameworkElement { DataContext: GitDisplayFile { Group: { } group } })
+        {
+            if (!collapsedGitGroups.Add(group)) collapsedGitGroups.Remove(group);
+            ShowGitFiles();
+        }
+    }
+
+    private static GitDisplayFile Describe(GitChange file, GitDiffView view) =>
+        new(file.Path, file.Conflict ? "Conflict" : (view == GitDiffView.Staged ? file.Index : file.Worktree) switch
         {
             'A' => "Added",
             'D' => "Deleted",
             'T' => "Type changed",
             '?' => "Untracked",
             _ => "Modified",
-        }, file.Conflict, file.Index == '?');
+        }, view, file.Conflict, file.Index == '?');
 
     private void UpdateGitButtons()
     {
@@ -311,31 +313,30 @@ public sealed partial class BrowserPane
         bool ready = gitRead is null && !gitWriting && !IsTransferring;
         GitRefresh.IsEnabled = ready;
         GitEnable.IsEnabled = ready;
+        GitRepositoryMenu.IsEnabled = !gitWriting && !IsTransferring;
         GitFileView.IsEnabled = ready;
         bool canSync = ready && gitStatus is { Detached: false, Upstream: not null };
-        GitFetch.IsEnabled = canSync;
-        bool diverged = gitStatus is { IsMerging: false, Ahead: > 0, Behind: > 0 };
-        GitPull.Content = diverged ? "Merge incoming" : "Pull";
-        ToolTipService.SetToolTip(GitPull, diverged ? "Merge reviewed incoming commits and pause before committing"
-            : "Fast-forward a clean branch");
-        GitPull.IsEnabled = canSync && gitStatus is { IsMerging: false, Behind: > 0, Files.Count: 0 };
-        GitPush.IsEnabled = canSync && gitStatus is { IsMerging: false, Ahead: > 0, Behind: 0 } currentBranch &&
-            currentBranch.Files.All(file => !file.Conflict);
-        GitCommit.Content = gitStatus?.IsMerging == true ? "Commit merge" : "Commit staged";
-        GitCommit.IsEnabled = ready && gitStatus is { Detached: false } status &&
-            (status.IsMerging || status.Files.Any(file => file.IsStaged)) && status.Files.All(file => !file.Conflict) &&
-            !string.IsNullOrWhiteSpace(GitMessage.Text);
-        GitStageButton.Content = GitFileView.SelectedIndex == 1 ? "Unstage"
-            : GitFiles.SelectedItem is GitDisplayFile { Conflict: true } ? "Resolve in editor" : "Stage";
-        GitStageButton.Visibility = GitFileView.SelectedIndex <= 1 ? Visibility.Visible : Visibility.Collapsed;
-        GitStageButton.IsEnabled = ready && GitFiles.SelectedItem is GitDisplayFile;
-        bool changesView = GitFileView.SelectedIndex == 0;
+        GitSyncMenu.IsEnabled = ready && (canSync || gitStatus?.IsRebasing == true);
+        GitSyncMenu.Visibility = gitStatus is null ? Visibility.Collapsed : Visibility.Visible;
+        int staged = gitStatus?.Files.Count(file => file.IsStaged) ?? 0;
+        GitCommit.Content = gitStatus?.IsRebasing == true ? "Continue rebase" :
+            gitStatus?.IsMerging == true ? "Commit merge" :
+            $"Commit {staged:N0} staged {(staged == 1 ? "file" : "files")}";
+        GitMessage.IsEnabled = gitStatus?.IsRebasing != true;
+        GitCommit.IsEnabled = ready && gitStatus is { } status && (status.IsRebasing
+            ? status.Files.All(file => !file.IsChanged)
+            : !status.Detached && (status.IsMerging || staged > 0) && status.Files.All(file => !file.Conflict) &&
+                !string.IsNullOrWhiteSpace(GitMessage.Text));
+        GitFiles.IsEnabled = ready;
+        bool changesView = GitFileView.SelectedItem == GitChangesView;
+        int unstaged = gitStatus?.Files.Count(file => file.IsChanged && !file.Conflict) ?? 0;
+        GitStageAllButton.Content = unstaged == 0 ? "Stage all" : $"Stage all ({unstaged:N0})";
         GitStageAllButton.Visibility = changesView ? Visibility.Visible : Visibility.Collapsed;
-        GitStageAllButton.IsEnabled = changesView && ready && gitStatus is { } current &&
+        GitStageAllButton.IsEnabled = changesView && ready && gitStatus is { IsRebasing: false } current &&
             current.Files.Any(file => file.IsChanged) && current.Files.All(file => !file.Conflict);
     }
 
-    private void GitViewChanged(object sender, SelectionChangedEventArgs args)
+    private void GitViewChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
         if (GitFiles is not null && !updatingGitFiles)
         {
@@ -363,24 +364,33 @@ public sealed partial class BrowserPane
     {
         gitDiffRead?.Cancel();
         if (stopped || GitPanel.Visibility != Visibility.Visible || gitRepository is not { } repository ||
-            GitFiles.SelectedItem is not GitDisplayFile { Conflict: false } file ||
-            !LocalPaths.Comparer.Equals(gitFolder, navigation.Active?.Path))
+            GitFiles.SelectedItem is not GitDisplayFile { Conflict: false, Group: null } file ||
+            !LocalPaths.Comparer.Equals(gitFolder, GitLocation))
         {
             GitPreviewChanged?.Invoke(null);
             return;
         }
 
-        var view = (GitDiffView)GitFileView.SelectedIndex;
+        var view = file.View;
         using var read = new CancellationTokenSource();
         gitDiffRead = read;
         GitPreviewChanged?.Invoke(new(file.Path, view, "Loading diff…"));
         try
         {
             string patch = await Task.Run(() => repository.DiffAsync(file.Path, view, file.Untracked, read.Token), read.Token);
+            GitImagePair? images = null;
+            if (imageExtensions.Contains(Path.GetExtension(file.Path)))
+            {
+                try
+                {
+                    images = await Task.Run(() => repository.ImageDiffAsync(file.Path, view, read.Token), read.Token);
+                }
+                catch (Exception error) when (IsFileError(error)) { }
+            }
             if (!read.IsCancellationRequested)
             {
                 GitPreviewChanged?.Invoke(new(file.Path, view,
-                    patch.Length > 0 ? patch : "No differences to show."));
+                    patch.Length > 0 ? patch : "No differences to show.", images));
             }
         }
         catch (OperationCanceledException) when (read.IsCancellationRequested)
@@ -405,14 +415,16 @@ public sealed partial class BrowserPane
 
     private async void ChangeGitStage(object sender, RoutedEventArgs args)
     {
-        if (GitFiles.SelectedItem is GitDisplayFile file)
+        if (sender is FrameworkElement { DataContext: GitDisplayFile { Group: null } file } &&
+            GitFiles.Items.Contains(file))
         {
             if (file.Conflict)
             {
+                GitFiles.SelectedItem = file;
                 OpenSelectedConflict();
                 return;
             }
-            bool unstage = GitFileView.SelectedIndex == 1;
+            bool unstage = file.View == GitDiffView.Staged;
             await RunGitAction(unstage ? "Unstaged file." : "Staged file.",
                 (repository, status) => unstage ? repository.UnstageAsync(file.Path, status.HasHead) : repository.StageAsync(file.Path));
         }
@@ -482,7 +494,7 @@ public sealed partial class BrowserPane
         try
         {
             string? root = await Task.Run(() => GitRepository.FindWorkingTreeRoot(Path.GetDirectoryName(path)!));
-            if (root is null || !enabledGitRoots.Contains(root))
+            if (root is null || !IsGitEnabled(root))
             {
                 throw new IOException("Enable Git for this file’s repository before staging.");
             }
@@ -493,7 +505,8 @@ public sealed partial class BrowserPane
         {
             gitWriting = false;
             IsTransferring = false;
-            MarkGitChanged();
+            RefreshAfterFileChange();
+            UpdateGitFolder(GitLocation, force: true);
         }
     }
 
@@ -502,6 +515,16 @@ public sealed partial class BrowserPane
 
     private async void CommitGit(object sender, RoutedEventArgs args)
     {
+        if (gitStatus?.IsRebasing == true)
+        {
+            if (HasUnsavedDocuments?.Invoke() == true)
+            {
+                GitFeedback.Text = "Save open edits before continuing the rebase.";
+                return;
+            }
+            await RunGitAction("", (repository, _) => repository.ContinueRebaseAsync());
+            return;
+        }
         string message = GitMessage.Text.Trim();
         if (message.Length > 0)
         {
@@ -522,17 +545,27 @@ public sealed partial class BrowserPane
         }
     }
 
-    private async void FetchGit(object sender, RoutedEventArgs args) =>
-        await RunGitAction("Fetched the tracked remote.", (repository, status) => repository.FetchAsync(status.Branch));
+    private async Task FetchGitAsync()
+    {
+        if (gitStatus is { } reviewed && await ConfirmGitSyncAsync(reviewed, "Fetch",
+            $"Check {reviewed.Upstream} for new commits. Your branch and working files stay as they are."))
+        {
+            await RunGitAction("Fetched the tracked remote.", (repository, status) => repository.FetchAsync(status.Branch));
+        }
+    }
 
-    private async void PullGit(object sender, RoutedEventArgs args)
+    private async Task PullGitAsync()
     {
         if (HasUnsavedDocuments?.Invoke() == true)
         {
             GitFeedback.Text = "Save open edits before pulling or merging.";
             return;
         }
-        bool merge = gitStatus is { Ahead: > 0, Behind: > 0 };
+        if (gitStatus is not { } reviewed) return;
+        bool merge = reviewed is { Ahead: > 0, Behind: > 0 };
+        string summary = merge ? $"Merge {CommitCount(reviewed.Behind)} from {reviewed.Upstream} into {reviewed.Branch}."
+            : $"Fetch and fast-forward {reviewed.Branch} from {reviewed.Upstream}. {CommitCount(reviewed.Behind)} incoming at last fetch.";
+        if (!await ConfirmGitSyncAsync(reviewed, merge ? "Merge incoming" : "Pull", summary)) return;
         await RunGitAction(merge ? "" : "Pulled commits.", async (repository, previous) =>
         {
             if (merge)
@@ -555,15 +588,21 @@ public sealed partial class BrowserPane
         });
     }
 
-    private async void PushGit(object sender, RoutedEventArgs args) =>
-        await RunGitAction("Pushed commits.", (repository, status) => repository.PushAsync(status));
+    private async Task PushGitAsync()
+    {
+        if (gitStatus is { } reviewed && await ConfirmGitSyncAsync(reviewed, "Push",
+            $"Push {CommitCount(reviewed.Ahead)} from {reviewed.Branch} to {reviewed.Upstream}."))
+        {
+            await RunGitAction("Pushed commits.", (repository, status) => repository.PushAsync(status));
+        }
+    }
 
     private async Task RunGitAction(string success, Func<GitRepository, GitStatus, Task> action)
     {
         if (gitRepository is not { } repository || gitStatus is not { } status ||
             gitFolder is not { } folder || gitRead is not null || gitWriting || IsTransferring ||
             navigationRequests.Count > 0 || IsEditorBusy?.Invoke() == true ||
-            !LocalPaths.Comparer.Equals(navigation.Active?.Path, folder))
+            !LocalPaths.Comparer.Equals(GitLocation, folder))
         {
             return;
         }
@@ -576,6 +615,10 @@ public sealed partial class BrowserPane
         string message = success;
         try
         {
+            if (!await Task.Run(() => IsGitEnabled(repository.Root)))
+            {
+                throw new IOException("Enable Git again before using this repository.");
+            }
             await action(repository, status);
         }
         catch (Exception error) when (IsFileError(error))
@@ -585,9 +628,7 @@ public sealed partial class BrowserPane
         finally
         {
             IsTransferring = false;
-            gitStale = false;
-            await LoadGitAsync(navigation.Active?.Path ?? folder,
-                navigation.Columns.Select(column => column.Path).ToHashSet(LocalPaths.Comparer), message);
+            await LoadGitAsync(GitLocation ?? folder, message);
             gitWriting = false;
             UpdateGitButtons();
             Render();
@@ -606,8 +647,14 @@ public sealed partial class BrowserPane
         return false;
     }
 
-    private sealed record GitDisplayFile(string Path, string State, bool Conflict = false, bool Untracked = false)
+    private sealed record GitDisplayFile(string Path, string State, GitDiffView View, bool Conflict = false,
+        bool Untracked = false, string? Group = null)
     {
-        public override string ToString() => Path;
+        public Visibility GroupVisibility => Group is null ? Visibility.Collapsed : Visibility.Visible;
+        public Visibility RowVisibility => Group is null ? Visibility.Visible : Visibility.Collapsed;
+        public Visibility ActionVisibility => Group is null && View is GitDiffView.Changes or GitDiffView.Staged
+            ? Visibility.Visible : Visibility.Collapsed;
+        public string Action => Conflict ? "Resolve" : View == GitDiffView.Staged ? "Unstage" : "Stage";
+        public override string ToString() => Group is null ? Path : State;
     }
 }

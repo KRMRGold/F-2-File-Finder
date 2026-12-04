@@ -80,6 +80,7 @@ public sealed partial class BrowserPane : UserControl
         StopFolderWatching();
         previewWork?.Cancel();
         gitRead?.Cancel();
+        overviewRead?.Cancel();
         gitDiffRead?.Cancel();
         renderTimer.Stop();
         foreach (FolderColumn column in panes.Values)
@@ -169,7 +170,7 @@ public sealed partial class BrowserPane : UserControl
             return;
         }
 
-        MarkGitChanged();
+        RefreshAfterFileChange();
         _ = SearchAsync(clearResults: false);
         var displayedFolders = panes[active].Rows.Where(row => row.IsExpanded)
             .Select(row => row.Entry.Path).Append(active.Path);
@@ -402,7 +403,7 @@ public sealed partial class BrowserPane : UserControl
             NewItemButton.IsEnabled = !IsTransferring && hasColumn && navigationRequests.Count == 0;
             ChooseFolderButton.IsEnabled = !IsTransferring;
             NewColumnButton.IsEnabled = !IsTransferring;
-            GitToggle.IsEnabled = hasColumn && !IsTransferring;
+            GitToggle.IsEnabled = !IsTransferring;
             SearchButton.IsEnabled = hasColumn && !IsTransferring;
             UpdateGitFolder(active?.Path);
             var needed = navigationRequests.Select(request => request.Path).ToHashSet(LocalPaths.Comparer);

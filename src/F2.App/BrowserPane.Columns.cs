@@ -33,9 +33,10 @@ public sealed partial class BrowserPane
 
     private FolderColumn CreateColumn(ColumnNavigation state)
     {
-        var panel = new Grid { Width = 255 };
+        const double resizeGap = 6;
+        var panel = new Grid { Width = 250 + resizeGap };
         panel.ColumnDefinitions.Add(new ColumnDefinition());
-        panel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(5) });
+        panel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(resizeGap) });
 
         var content = new Grid();
         content.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -58,16 +59,9 @@ public sealed partial class BrowserPane
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center,
         };
-        var title = new Grid { ColumnSpacing = 6 };
-        title.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        title.ColumnDefinitions.Add(new ColumnDefinition());
-        var grip = new TextBlock { Text = "⋮⋮", FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Opacity = 0.6 };
-        title.Children.Add(grip);
-        Grid.SetColumn(label, 1);
-        title.Children.Add(label);
         var heading = new Button
         {
-            Content = title, Height = 27, MinHeight = 0, MinWidth = 0, Padding = new Thickness(7, 1, 7, 1),
+            Content = label, Height = 27, MinHeight = 0, MinWidth = 0, Padding = new Thickness(7, 1, 7, 1),
             HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
         };
         Grid.SetColumn(heading, 1);
@@ -102,11 +96,14 @@ public sealed partial class BrowserPane
         Grid.SetRow(footer, 2);
         content.Children.Add(footer);
 
-        var divider = new Thumb { Background = new SolidColorBrush(Colors.Gray), Opacity = 0.22 };
-        ToolTipService.SetToolTip(divider, "Drag to resize column");
+        var divider = new Thumb
+        {
+            Style = (Style)Resources["ResizeGapStyle"],
+        };
+        AutomationProperties.SetName(divider, "Resize column");
         Grid.SetColumn(divider, 1);
         panel.Children.Add(divider);
-        divider.DragDelta += (_, args) => panel.Width = Math.Clamp(panel.Width + args.HorizontalChange, 164, 640);
+        divider.DragDelta += (_, args) => panel.Width = Math.Clamp(panel.Width + args.HorizontalChange, 159 + resizeGap, 635 + resizeGap);
 
         var column = new FolderColumn(state, panel, card, list, footer, up, heading, label, sort, close);
         up.Click += async (_, _) =>
@@ -320,9 +317,11 @@ public sealed partial class BrowserPane
                 return;
             }
             SetActive(column.Navigation);
-            if (FindRow(args.OriginalSource) is not { } row)
+            var hit = args.PointerDeviceType == PointerDeviceType.Mouse
+                ? FindFileClickRow(args.OriginalSource) : FindRow(args.OriginalSource);
+            if (hit is not { } row)
             {
-                SelectOnly(column, null);
+                if (!ModifierDown(VirtualKey.Control)) SelectOnly(column, null);
                 column.Heading.Focus(FocusState.Pointer);
                 ScheduleRender();
                 return;
@@ -349,7 +348,8 @@ public sealed partial class BrowserPane
         list.DoubleTapped += async (_, args) =>
         {
             if (!suppressTap && !ModifierDown(VirtualKey.Control) && !ModifierDown(VirtualKey.Shift) &&
-                FindRow(args.OriginalSource) is { } row)
+                (args.PointerDeviceType == PointerDeviceType.Mouse
+                    ? FindFileClickRow(args.OriginalSource) : FindRow(args.OriginalSource)) is { } row)
             {
                 args.Handled = true;
                 SetActive(column.Navigation);
@@ -435,6 +435,10 @@ public sealed partial class BrowserPane
         else if (entry.IsFolder)
         {
             await NavigateAsync(column, entry.Path, mode: FolderOpenMode.Adjacent);
+        }
+        else if (Path.GetExtension(entry.Name).Equals(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            await OpenDefaultAsync(entry.Path);
         }
         else
         {

@@ -33,9 +33,7 @@ public sealed partial class MainWindow : Window
         {
             if (args.WindowActivationState != WindowActivationState.Deactivated)
             {
-                Browser.RefreshClipboard();
-                Browser.MarkGitChanged();
-            }
+                Browser.RefreshClipboard();            }
         };
         Browser.HasOpenDocuments = sources => workspace.Buffers.Any(buffer =>
             sources.Any(source => LocalPaths.Chain(source, buffer.Path).Count > 0));
@@ -131,6 +129,10 @@ public sealed partial class MainWindow : Window
                 });
             }
         }
+        catch (InvalidDataException) when (!resolve)
+        {
+            await Browser.OpenDefaultAsync(path);
+        }
         catch (Exception error) when (BrowserPane.IsFileError(error) || error is InvalidDataException)
         {
             string message = $"Could not open file: {error.Message}";
@@ -221,7 +223,7 @@ public sealed partial class MainWindow : Window
         {
             await Task.Run(document.SaveAsync);
             editorMessage = $"Saved {document.Name}";
-            Browser.MarkGitChanged();
+            Browser.RefreshAfterFileChange();
             UpdateTab(view);
             return true;
         }

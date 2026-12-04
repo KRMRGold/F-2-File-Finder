@@ -16,7 +16,6 @@ internal sealed class BrowserRow(BrowserEntry entry, int depth, string? relative
     public double ContentOpacity { get; private set; } = 1;
     public Visibility DropHighlight { get; private set; } = Visibility.Collapsed;
     public string GitMarker { get; private set; } = "";
-    public int LabelSpan => GitMarker.Length == 0 ? 2 : 1;
     public string RowToolTip { get; private set; } = (relativePath ?? entry.Name) + (entry.IsLink ? " (link)" : "");
     private GitPathState gitState;
 
@@ -42,7 +41,6 @@ internal sealed class BrowserRow(BrowserEntry entry, int depth, string? relative
         RowToolTip = labels.Count == 0 ? Label : Label + "\nGit · " + string.Join(" · ", labels);
 
         PropertyChanged?.Invoke(this, new(nameof(GitMarker)));
-        PropertyChanged?.Invoke(this, new(nameof(LabelSpan)));
         PropertyChanged?.Invoke(this, new(nameof(RowToolTip)));
     }
 

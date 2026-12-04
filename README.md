@@ -8,7 +8,7 @@
 >
 > **Development workflow:** Development State Machine Workflow, initially adopted at **v1.9.2**
 >
-> **Implementation status:** WinUI prototype candidate 0.18.0. See §11 for build and verification results.
+> **Implementation status:** WinUI prototype candidate 0.21.0. See §11 for build and verification results.
 
 ## Quick start
 
@@ -49,7 +49,7 @@ Each column combines an inline tree with an independent browsing location.
 
 ### 3.1 Inline trees
 
-Every column shows a tree rooted at its current folder. A single click on an ordinary folder selects it and toggles its children inline, indented below the folder row. Ctrl+click adds or removes individual files and folders, Shift+click selects a range, and Ctrl+A selects all visible items in a focused column. These selection gestures leave folder expansion alone. The Left and Right arrow keys collapse and expand folders. Listings are loaded on demand.
+Every column shows a tree rooted at its current folder. A single click on an ordinary folder selects it and toggles its children inline, indented below the folder row. Ctrl+click adds or removes individual files and folders, Shift+click selects a range, and Ctrl+A selects all visible items in a focused column. Drag from the blank space to the right of file and folder names, or below the list, to select multiple items. Click a name or icon to select that item, or drag it to move or copy. Hold Ctrl while dragging to add to the current selection. These gestures leave folder expansion alone. The Left and Right arrow keys collapse and expand folders. Listings are loaded on demand.
 
 This combines expand-in-place navigation inspired by [GNU Emacs Dired](https://www.gnu.org/software/emacs/manual/html_node/emacs/Dired.html) and [dired-subtree](https://github.com/Fuco1/dired-hacks/blob/master/dired-subtree.el) with a horizontal arrangement inspired by Miller Columns.
 
@@ -142,14 +142,13 @@ Establish the core browsing experience before expanding into a full Explorer rep
 
 These are not commitments for the first implementation:
 
-- **High priority — External drag-and-drop.** Accept drops of files and folders from Windows File Explorer and other apps into F-2. Support dragging files and folders from F-2 into File Explorer and other apps that accept them.
+- **External drag-and-drop.** Copy local files and folders between F-2 and Windows apps that support file drops.
 
 - Vertical Miller Columns and more advanced responsive layouts.
 - Tabs or saved browsing sessions.
 - **Subtle column resizing.** Hide the gray divider at rest. Make a small area in the gap between columns draggable, with a resize cursor on hover. Give the last column a similar grab area at its outer right edge.
 - **Select the address on click.** On the first click into the address bar, highlight the full active folder path so it is ready to copy or replace. Allow normal cursor placement on subsequent clicks.
 
-- **Resizable Git and image panels.** Keep both panels below the file columns. Add a small draggable divider above each panel so you can make it taller or shorter independently, like resizing a column.
 - **Recycle Bin column.** Add a small toolbar button to open the Windows Recycle Bin as its own column. Show original locations and deletion dates. Support restoring selected items, permanently deleting selected items, and emptying the bin. Confirm permanent deletion and emptying.
 - **Image preview controls.** Explore Previous and Next buttons, an image position indicator, fit-to-pane and actual-size views, and a pin toggle to keep a reference image visible while browsing.
 - Additional file previews and metadata panels.
@@ -158,12 +157,6 @@ These are not commitments for the first implementation:
 - Search and filtering.
 - Bookmarks or favorite locations.
 - Detachable or independently movable panels.
-- **Pull with rebase.** Evaluate a dedicated action and a compact Zed-style sync menu. Keep the default easy to understand, and account for continuing or aborting a rebase when conflicts occur.
-- **Git from any folder.** Open the Git panel from any browsing location. Pick a recent or pinned repository, or add one by folder path. Review changes, stage, commit, fetch, pull, or push without changing the active file-browser column. Keep the selected repository and branch visible and require approval before running Git in a newly selected repository.
-- **Git sync summary.** Before a sync action runs, show what it will do, such as rebasing two local commits onto three incoming commits.
-- **Git panel overview.** Keep the panel below the file columns. Show the selected repository and branch, incoming and outgoing commit counts, and the next available sync action in a compact header. Keep Conflicts, Staged, and Unstaged visible as separate collapsible groups with counts. Give each row a clear stage or unstage action and open the matching diff on selection. Keep the commit message and a button such as **Commit 3 staged files** together. If a file has both staged and unstaged edits, show it in both groups with the corresponding diff. During a merge or rebase, surface the operation in progress and the next action.
-  - Prior art: Zed makes repository, branch, and sync context visible and gives users direct staging and diff actions. VS Code shows staged and unstaged groups together. Use those patterns in the existing F-2 layout. [Zed Git integration](https://zed.dev/docs/git) · [VS Code staging](https://code.visualstudio.com/docs/sourcecontrol/staging-commits)
-- **Compare image versions in Git.** Show the old and new images side by side when reviewing a changed image.
 - **Live Markdown editing.** Render Markdown automatically as it is edited. Explore inline rendering or a live preview beside the editor so the document can stay editable without switching modes.
 
 Add these only when the core navigation model is working and the feature has a clear benefit.
@@ -401,7 +394,7 @@ These are stage-specific supporting modules, not additional workflow versions or
 
 ### Current state
 
-- **Application candidate 0.18.0** targets Windows 11 x64. The current setup was built from the 0.18.0 source before the Git history cleanup.
+- **Application candidate 0.21.0** targets Windows 11 x64. The existing installer is for 0.18.0.
 - Each column has an inline tree, independent history, and an Up button. The workspace uses shared selection and cancellable reads to populate virtualized WinUI lists.
 - The browser supports local drive paths. Folder links are labeled and can be activated explicitly to open their resolved target as a new browsing root. To edit a linked file, browse to the original.
 - The editor supports multiple buffers and UTF-8 with or without BOM. It wraps lines to fit the resizable pane and prompts before closing a buffer with unsaved changes. Existing LF or CRLF is preserved. Mixed line endings, binary content, and files over the provisional 1 MiB limit are declined. Files without existing line breaks use LF when edited. A save compares Windows file identity and a content fingerprint and stages a same-directory replacement. A concurrent rename in the interval between the final check and replacement remains a limitation.
@@ -432,17 +425,19 @@ dotnet run --project .\src\F2.App\F2.App.csproj
 dotnet run --project .\tests\F2.Checks\F2.Checks.csproj
 ~~~
 
-Use the folder button or enter a full local path to browse in the active column. Right-click a folder and choose **Pin this folder**, or use the toolbar pin button to pin the active folder. Click a folder in the **Pinned folders** menu to open it in a new column. Pins are saved for the Windows user across launches. Use **Open folder in new column** to choose a folder and open it to the right of the active column. Use **+** to create an empty file or folder in the active column, or right-click empty space in the destination column and choose **New file** or **New folder**. Single-click a folder to expand it inline or double-click it to open a column to its right. Use the **Up** arrow in a column header to browse its parent in place. Drag items to a folder row or destination column. To copy or cut, select items and use **Ctrl+C** or **Ctrl+X**, then open or click the destination column and press **Ctrl+V**. Right-click for file actions. Press **Ctrl+Shift+N** to create a folder, **F2** to rename, or **Delete** to send the selection to the Recycle Bin. Press **Ctrl+Z** in the browser to undo a move, rename, copy, new file, new empty folder, or recoverable deletion during the current session. Close any affected editor tabs before deleting. Enter or double-click opens text files in the editor. Right-click a file for **Open with…** or **Open in default app**. Right-click a folder or blank column space to open that folder in File Explorer or a terminal. The file menu can open a terminal in the file’s containing folder. Ctrl+S saves the highlighted tab.
+Use the folder button or enter a full local path to browse in the active column. Right-click a folder and choose **Pin this folder**, or use the toolbar pin button to pin the active folder. Click a folder in the **Pinned folders** menu to open it in a new column. Pins are saved for the Windows user across launches. Use **Open folder in new column** to choose a folder and open it to the right of the active column. Use **+** to create an empty file or folder in the active column, or right-click empty space in the destination column and choose **New file** or **New folder**. Single-click a folder to expand it inline or double-click it to open a column to its right. Use the **Up** arrow in a column header to browse its parent in place. Drag items to a folder row or destination column. To copy or cut, select items and use **Ctrl+C** or **Ctrl+X**, then open or click the destination column and press **Ctrl+V**. Right-click for file actions. Press **Ctrl+Shift+N** to create a folder, **F2** to rename, or **Delete** to send the selection to the Recycle Bin. Press **Ctrl+Z** in the browser to undo a move, rename, copy, new file, new empty folder, or recoverable deletion during the current session. Close any affected editor tabs before deleting. Enter or double-click opens supported text files in the editor, launches executables, and opens other files with their Windows association. Right-click a file for **Open with…** or **Open in default app**. Right-click a folder or blank column space to open that folder in File Explorer or a terminal. The file menu can open Terminal or Git Bash in the containing folder. The folder menu can open Git Bash directly in that folder when Git for Windows is installed. Ctrl+S saves the highlighted tab.
 
 File rows show **↓** for incoming changes, **↑** for outgoing changes, **M** for modified, **?** for untracked, **S** for staged, and **!** for conflicts. A folder gets a single dot when it contains affected files, including while collapsed. Hover over a marked row for details. The arrows use the latest fetched Git information.
 
-Click **Git** in the toolbar, then **Enable Git** for a repository you trust. F-2 remembers that choice until the app closes. Git writes commits with the identity configured in Git. **Changes** shows unstaged files and **Staged** shows what will be committed. Select a file to stage or unstage it, or use **Stage all** in Changes to stage every change in the repository. Stage resolved conflicts individually before using **Stage all**. Enter a message to commit the staged changes. **Outgoing** and **Incoming** show filenames changed by commits on either side of the tracked branch. **Fetch** updates the comparison. **Pull** fast-forwards a clean working tree. When both branches have new commits, **Merge incoming** merges the tracked branch into a clean working tree and pauses before committing. **Push** sends the reviewed commit position to the tracked branch. Git for Windows must be installed. Remote authentication uses the existing Git configuration.
+Click **Git** in the toolbar to see remembered repositories and repositories found in the open columns or pinned folders. Use **Scan folder…** to find repositories under a projects folder. F-2 remembers the scan locations and shows pending work first. Use **Filter repositories** to narrow the list by name, path, branch, or status. The refresh button updates local status. **Check remotes** fetches tracked remotes for enabled repositories so incoming counts can catch up. The overview stays idle between checks. Scans skip directory links and report when a location is too large or partly inaccessible. Use **Pull** or **Push** beside a repository when a direct sync is available, or **Review** for diffs, staging, commits, and diverged branches.
+
+New repositories show an **Enable Git** option inside **Set up**. F-2 remembers approval across launches. Use the detail view’s repository selector to browse to a repository or follow the active column. **Forget this repository** removes its saved approval. Git writes commits with the identity configured in Git. **Changes** shows collapsible Conflicts, Staged, and Unstaged groups. Each row has its own action. A file with both staged and unstaged edits appears in both groups. The commit button shows how many staged files will be included. Stage resolved conflicts individually before using **Stage all**. Enter a message to commit the staged changes. **Outgoing** and **Incoming** show filenames changed by commits on either side of the tracked branch. In **Sync**, **Fetch** updates the comparison and **Pull** fast-forwards a clean working tree. When both branches have new commits, **Merge incoming** merges the tracked branch into a clean working tree and pauses before committing. Use **Sync → Pull with rebase** to replay local commits onto the already fetched upstream. After resolving and staging conflicts, choose **Continue rebase** or use **Sync → Abort rebase**. Pull, merge, rebase, and push show a summary before they start. **Push** sends the reviewed commit position to the tracked branch. Git for Windows must be installed. Remote authentication uses the existing Git configuration.
 
 Press **Ctrl+F** or click the toolbar search button to search the active folder and its subfolders by name. Results show their paths relative to that folder. Press **Esc** to return to the tree. Open and expanded folders refresh automatically when their contents change, and active search results also update.
 
 Select an image, then scroll over the preview to browse images in that folder in the column’s sort order.
 
-Select a file in **Changes**, **Staged**, **Incoming**, or **Outgoing** to see its read-only patch in the editor pane. **Changes** compares the saved working file with the index, and **Staged** shows what will go into the next commit. Close the preview to return to any open editor tabs.
+Select a file in **Changes**, **Staged**, **Incoming**, or **Outgoing** to see its read-only patch in the editor pane. **Changes** compares the saved working file with the index, and **Staged** shows what will go into the next commit. Changed images can show Before and After side by side. Close the preview to return to any open editor tabs. Drag the gap above Git or the image preview to resize the panel vertically.
 
 Conflicted files appear first in **Changes**. Double-click one or select **Resolve in editor**. Use **Next conflict** to jump between blocks, choose **Keep first**, **Keep second**, or **Keep both**, or edit the text directly. Use **Save and stage** after clearing the markers, then **Commit merge** when all conflicts have been staged. For a binary file or deletion you have resolved in the working tree, right-click the file and choose **Stage working resolution**.
 
@@ -479,7 +474,7 @@ Conflicted files appear first in **Changes**. Double-click one or select **Resol
 
 - **PASS — Build and core checks.** The Windows x64 Debug build completed with zero warnings and zero errors. All 69 checks passed, including recursive copy, empty folders, byte preservation, and refusal to overwrite.
 - **PASS — Windows UI smoke.** Dragged a picture onto a folder row and a folder into the empty space of a second column. Copied a picture with Ctrl+C and Ctrl+V and moved a folder with Ctrl+X and Ctrl+V. Verified the resulting paths and contents on disk. Single-click still expanded a folder inline and double-click still opened a column.
-- The file clipboard and drag-and-drop operate within F-2. Moves use same-drive renames.
+- Drag local files or folders from Windows File Explorer into a folder row or blank column area to copy them. To drag out of F-2, start on a name or icon and drag beyond the F-2 window into a destination that accepts file drops. Cross-app drops copy the originals. Moves within F-2 use same-drive renames.
 
 ### Verification for 0.7.0
 
@@ -570,3 +565,14 @@ Conflicted files appear first in **Changes**. Double-click one or select **Resol
 - **Uninstall verification.** The installer registered an uninstaller. Its run remains unverified.
 - **Privacy and security review.** GitHub’s current main history uses a neutral author and committer identity in the rewritten commits. Copies of the original public commits may still be accessible by old links or from existing clones. Gitleaks found no recognized secrets in the 15 audited commits or the checked working files. A targeted scan of the 550-file release payload found no matches for the known identifying details or local build paths. NuGet’s advisory data matched none of the 20 package versions checked.
 # F-2-File-Finder
+
+### Verification for 0.20.0
+
+- The Git panel uses visible change groups and direct row actions. References: [Zed Git integration](https://zed.dev/docs/git) and [VS Code staging](https://code.visualstudio.com/docs/sourcecontrol/staging-commits).
+- Core checks exercised an in-progress rebase, abort, continued resolution, and reading both sides of an image diff from Git.
+
+### Verification for 0.21.0
+
+- **PASS — Build and checks.** The Windows x64 Debug build completed with zero warnings and errors. The checks passed with 111 standard cases and five additional sync cases using two disposable clones of a local remote.
+- **PASS — Windows UI smoke.** Opened the repository overview, inspected a remembered repository in Review, and returned to the cached overview.
+- **Scope of verification.** The remote checks used a local Git remote. The existing installer is for 0.18.0.

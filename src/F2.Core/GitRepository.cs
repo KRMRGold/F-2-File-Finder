@@ -12,13 +12,16 @@ public sealed record GitChange(string Path, char Index, char Worktree, bool Conf
 }
 
 public sealed record GitStatus(string Branch, string? Upstream, int Ahead, int Behind, string? Head,
-    IReadOnlyList<GitChange> Files, IReadOnlyList<string> Outgoing, IReadOnlyList<string> Incoming, bool IsMerging = false)
+    IReadOnlyList<GitChange> Files, IReadOnlyList<string> Outgoing, IReadOnlyList<string> Incoming, bool IsMerging = false,
+    bool IsRebasing = false, string? UpstreamTip = null)
 {
     public bool Detached => Branch == "(detached)";
     public bool HasHead => Head is not null;
 }
 
 public enum GitDiffView { Changes, Staged, Outgoing, Incoming }
+
+public sealed record GitImagePair(byte[]? Before, byte[]? After);
 
 public sealed class GitRepository
 {
@@ -115,9 +118,54 @@ public sealed class GitRepository
 
         Task<string[]> outgoing = ahead > 0 ? ChangesBetweenAsync("@{upstream}...HEAD", cancellationToken) : Task.FromResult(Array.Empty<string>());
         Task<string[]> incoming = behind > 0 ? ChangesBetweenAsync("HEAD...@{upstream}", cancellationToken) : Task.FromResult(Array.Empty<string>());
-        await Task.WhenAll(outgoing, incoming).ConfigureAwait(false);
+        Task<string?> upstreamTip = upstream is not null && behind > 0 ? ReadUpstreamTipAsync(cancellationToken)
+            : Task.FromResult<string?>(null);
+        await Task.WhenAll(outgoing, incoming, upstreamTip).ConfigureAwait(false);
         return new GitStatus(branch, upstream, ahead, behind, head, files, outgoing.Result, incoming.Result,
-            File.Exists(Path.Combine(gitDirectory, "MERGE_HEAD")));
+            File.Exists(Path.Combine(gitDirectory, "MERGE_HEAD")), IsRebaseInProgress(), upstreamTip.Result);
+    }
+
+    private async Task<string?> ReadUpstreamTipAsync(CancellationToken token) =>
+        (await InvokeAsync(["rev-parse", "--verify", "@{upstream}"], token).ConfigureAwait(false)).Trim();
+
+    private bool IsRebaseInProgress() => Directory.Exists(Path.Combine(gitDirectory, "rebase-merge")) ||
+                                        Directory.Exists(Path.Combine(gitDirectory, "rebase-apply"));
+
+    public async Task RebaseIncomingAsync(GitStatus reviewed)
+    {
+        GitStatus latest = await StatusAsync().ConfigureAwait(false);
+        if (latest.Detached || latest.IsMerging || latest.IsRebasing || latest.Files.Count > 0 ||
+            latest.Branch != reviewed.Branch || latest.Head != reviewed.Head || latest.Upstream != reviewed.Upstream ||
+            latest.UpstreamTip is not { } tip || tip != reviewed.UpstreamTip ||
+            latest.Ahead != reviewed.Ahead || latest.Behind != reviewed.Behind || latest.Behind == 0)
+        {
+            throw new IOException("The branch changed or has working changes. Refresh before rebasing.");
+        }
+        await RunRebaseAsync(["rebase", "--no-autostash", "--no-update-refs", "--", tip]).ConfigureAwait(false);
+    }
+
+    public async Task ContinueRebaseAsync()
+    {
+        GitStatus status = await StatusAsync().ConfigureAwait(false);
+        if (!status.IsRebasing || status.Files.Any(file => file.IsChanged))
+        {
+            throw new IOException("Stage all conflict resolutions before continuing the rebase.");
+        }
+        await RunRebaseAsync(["-c", "core.editor=true", "rebase", "--continue"]).ConfigureAwait(false);
+    }
+
+    public Task AbortRebaseAsync() => IsRebaseInProgress() ? InvokeAsync(["rebase", "--abort"])
+        : throw new IOException("There is no rebase in progress.");
+
+    private async Task RunRebaseAsync(string[] args)
+    {
+        var result = await RunAsync(git, Root, args, CancellationToken.None).ConfigureAwait(false);
+        if (result.ExitCode == 0 || IsRebaseInProgress() &&
+            (await StatusAsync().ConfigureAwait(false)).Files.Any(file => file.Conflict))
+        {
+            return;
+        }
+        result.RequireSuccess();
     }
 
     public async Task<string> DiffAsync(string path, GitDiffView view, bool untracked, CancellationToken cancellationToken = default)
@@ -147,6 +195,71 @@ public sealed class GitRepository
         var result = await RunAsync(git, Root, [.. options, .. comparison], cancellationToken,
             maximumOutput: 48_000).ConfigureAwait(false);
         return noIndex && result.ExitCode == 1 ? result.Output : result.RequireSuccess();
+    }
+
+    public async Task<GitImagePair> ImageDiffAsync(string path, GitDiffView view, CancellationToken token)
+    {
+        const int maxBytes = 12 * 1024 * 1024;
+        string fullPath = Path.GetFullPath(path, Root);
+        if (LocalPaths.Chain(Root, fullPath).Count < 2)
+        {
+            throw new IOException("The image is outside the repository.");
+        }
+
+        async Task<byte[]?> LoadBlobAsync(string spec)
+        {
+            var result = await RunAsync(git, Root, ["cat-file", "blob", spec], token,
+                maximumBinaryOutput: maxBytes).ConfigureAwait(false);
+            if (result.ExitCode != 0 && (result.Error.Contains("does not exist", StringComparison.Ordinal) ||
+                result.Error.Contains("exists on disk, but not in", StringComparison.Ordinal) ||
+                result.Error.Contains("Not a valid object name", StringComparison.Ordinal)))
+            {
+                return null;
+            }
+            result.RequireSuccess();
+            return result.BinaryOutput;
+        }
+
+        if (view == GitDiffView.Changes)
+        {
+            byte[]? before = await LoadBlobAsync($":{path}").ConfigureAwait(false);
+            if (!File.Exists(fullPath)) return new(before, null);
+            LocalPaths.RequireOrdinaryPath(fullPath);
+            await using var file = new FileStream(fullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete,
+                4096, FileOptions.Asynchronous);
+            return new(before, file.Length <= maxBytes
+                ? await ReadImageBytesAsync(file, maxBytes, token).ConfigureAwait(false) : null);
+        }
+        if (view == GitDiffView.Staged)
+        {
+            return new(await LoadBlobAsync($"HEAD:{path}").ConfigureAwait(false),
+                await LoadBlobAsync($":{path}").ConfigureAwait(false));
+        }
+
+        string target = view == GitDiffView.Incoming ? "@{upstream}" : "HEAD";
+        string common = (await InvokeAsync(["merge-base", "HEAD", "@{upstream}"], token).ConfigureAwait(false)).Trim();
+        return new(await LoadBlobAsync($"{common}:{path}").ConfigureAwait(false),
+            await LoadBlobAsync($"{target}:{path}").ConfigureAwait(false));
+    }
+
+    private static async Task<byte[]?> ReadImageBytesAsync(Stream stream, int limit, CancellationToken token)
+    {
+        using var buffer = new MemoryStream();
+        byte[] chunk = new byte[8192];
+        bool exceeded = false;
+        int read;
+        while ((read = await stream.ReadAsync(chunk.AsMemory(), token).ConfigureAwait(false)) != 0)
+        {
+            if (buffer.Length + read > limit)
+            {
+                exceeded = true;
+            }
+            if (!exceeded)
+            {
+                buffer.Write(chunk, 0, read);
+            }
+        }
+        return exceeded ? null : buffer.ToArray();
     }
 
     public Task StageAsync(string path) => InvokeAsync(["add", "--", path]);
@@ -211,15 +324,15 @@ public sealed class GitRepository
 
     public Task CommitAsync(string message) => InvokeAsync(["commit", "-m", message]);
 
-    public async Task FetchAsync(string branch)
+    public async Task FetchAsync(string branch, CancellationToken cancellationToken = default)
     {
-        var target = await ReadUpstreamAsync(branch).ConfigureAwait(false);
-        await InvokeAsync(["fetch", "--no-tags", "--no-recurse-submodules", "--", target.Remote]).ConfigureAwait(false);
+        var target = await ReadUpstreamAsync(branch, cancellationToken).ConfigureAwait(false);
+        await InvokeAsync(["fetch", "--no-tags", "--no-recurse-submodules", "--", target.Remote], cancellationToken).ConfigureAwait(false);
     }
 
     public async Task PullAsync(GitStatus status)
     {
-        if (status.IsMerging || status.Files.Count > 0 || status.Ahead > 0)
+        if (status.IsMerging || status.IsRebasing || status.Files.Count > 0 || status.Ahead > 0)
         {
             throw new IOException("Pull requires a clean working tree and a branch that can fast-forward.");
         }
@@ -230,15 +343,16 @@ public sealed class GitRepository
     public async Task MergeIncomingAsync(GitStatus reviewed)
     {
         GitStatus latest = await StatusAsync().ConfigureAwait(false);
-        if (latest.Detached || latest.IsMerging || latest.Files.Count > 0 ||
+        if (latest.Detached || latest.IsMerging || latest.IsRebasing || latest.Files.Count > 0 ||
             latest.Branch != reviewed.Branch || latest.Head != reviewed.Head || latest.Upstream != reviewed.Upstream ||
-            latest.Upstream is null || latest.Ahead == 0 || latest.Behind == 0)
+            latest.UpstreamTip is not { } tip || tip != reviewed.UpstreamTip ||
+            latest.Ahead != reviewed.Ahead || latest.Behind != reviewed.Behind || latest.Ahead == 0 || latest.Behind == 0)
         {
             throw new IOException("Merge incoming requires a clean, diverged branch. Refresh and review the branch again.");
         }
 
         var result = await RunAsync(git, Root, ["merge", "--no-commit", "--no-ff", "--no-edit", "--no-autostash",
-            "--", "@{upstream}"], CancellationToken.None).ConfigureAwait(false);
+            "--", tip], CancellationToken.None).ConfigureAwait(false);
         if (result.ExitCode == 1)
         {
             GitStatus merge = await StatusAsync().ConfigureAwait(false);
@@ -254,8 +368,8 @@ public sealed class GitRepository
     {
         GitStatus latest = await StatusAsync().ConfigureAwait(false);
         if (latest.Branch != status.Branch || latest.Head != status.Head || latest.Upstream != status.Upstream ||
-            latest.IsMerging || latest.Files.Any(file => file.Conflict) ||
-            latest.Ahead == 0 || latest.Behind > 0 || status.Head is null)
+            latest.IsMerging || latest.IsRebasing || latest.Files.Any(file => file.Conflict) ||
+            latest.Ahead != status.Ahead || latest.Ahead == 0 || latest.Behind > 0 || status.Head is null)
         {
             throw new IOException("The branch changed. Review the outgoing files before pushing again.");
         }
@@ -265,15 +379,15 @@ public sealed class GitRepository
             target.Remote, $"{status.Head}:{target.Ref}"]).ConfigureAwait(false);
     }
 
-    private async Task<(string Remote, string Ref)> ReadUpstreamAsync(string branch)
+    private async Task<(string Remote, string Ref)> ReadUpstreamAsync(string branch, CancellationToken cancellationToken = default)
     {
-        string current = (await InvokeAsync(["symbolic-ref", "--quiet", "--short", "HEAD"]).ConfigureAwait(false)).TrimEnd('\r', '\n');
+        string current = (await InvokeAsync(["symbolic-ref", "--quiet", "--short", "HEAD"], cancellationToken).ConfigureAwait(false)).TrimEnd('\r', '\n');
         if (!StringComparer.Ordinal.Equals(current, branch))
         {
             throw new IOException("The current branch changed. Refresh Git and try again.");
         }
         string output = await InvokeAsync(["for-each-ref", "--format=%(upstream:remotename)%00%(upstream:remoteref)",
-            "--count=1", "--", $"refs/heads/{branch}"]).ConfigureAwait(false);
+            "--count=1", "--", $"refs/heads/{branch}"], cancellationToken).ConfigureAwait(false);
         string[] target = output.TrimEnd('\r', '\n').Split('\0');
         if (target.Length != 2 || string.IsNullOrWhiteSpace(target[0]) || !target[1].StartsWith("refs/heads/", StringComparison.Ordinal))
         {
@@ -316,7 +430,7 @@ public sealed class GitRepository
     }
 
     private static async Task<GitResult> RunAsync(string git, string folder, string[] arguments, CancellationToken cancellationToken,
-        int? maximumOutput = null)
+        int? maximumOutput = null, int? maximumBinaryOutput = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var start = new ProcessStartInfo(git)
@@ -345,14 +459,18 @@ public sealed class GitRepository
         try
         {
             using Process process = Process.Start(start) ?? throw new IOException("Git could not start.");
-            var output = maximumOutput is { } limit
+            var binary = maximumBinaryOutput is { } bytes
+                ? ReadImageBytesAsync(process.StandardOutput.BaseStream, bytes, timeout.Token)
+                : Task.FromResult<byte[]?>(null);
+            var output = maximumBinaryOutput is not null ? Task.FromResult("") : maximumOutput is { } limit
                 ? ReadPreviewAsync(process.StandardOutput, limit, timeout.Token)
                 : process.StandardOutput.ReadToEndAsync(timeout.Token);
             var error = process.StandardError.ReadToEndAsync(timeout.Token);
             try
             {
                 await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
-                return new GitResult(process.ExitCode, await output.ConfigureAwait(false), await error.ConfigureAwait(false));
+                return new GitResult(process.ExitCode, await output.ConfigureAwait(false), await error.ConfigureAwait(false),
+                    await binary.ConfigureAwait(false));
             }
             catch (OperationCanceledException)
             {
@@ -394,7 +512,7 @@ public sealed class GitRepository
         return preview.ToString();
     }
 
-    private sealed record GitResult(int ExitCode, string Output, string Error)
+    private sealed record GitResult(int ExitCode, string Output, string Error, byte[]? BinaryOutput)
     {
         public string RequireSuccess()
         {

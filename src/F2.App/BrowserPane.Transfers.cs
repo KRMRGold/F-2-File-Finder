@@ -172,7 +172,7 @@ public sealed partial class BrowserPane
 
     private async Task TransferAsync(string[] sources, string folder, FileTransferKind kind, uint? clipboardSequence = null)
     {
-        if (IsTransferring || navigationRequests.Count > 0 || sources.Length == 0)
+        if (stopped || IsTransferring || navigationRequests.Count > 0 || sources.Length == 0)
         {
             return;
         }
@@ -278,7 +278,7 @@ public sealed partial class BrowserPane
 
     private void InvalidateChangedListings(IReadOnlyList<string> sources, string? destination = null)
     {
-        MarkGitChanged();
+        RefreshAfterFileChange();
         foreach (string path in listings.Keys.Where(path => LocalPaths.Comparer.Equals(path, destination) ||
                      sources.Any(source => LocalPaths.Comparer.Equals(Path.GetDirectoryName(source), path) ||
                                           ContainsPath(source, path))).ToArray())

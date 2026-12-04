@@ -1,4 +1,3 @@
-
 using F2.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -17,6 +16,13 @@ public sealed partial class BrowserPane
 
     private void WireFileDrag()
     {
+        ColumnScroll.AllowDrop = true;
+        ColumnScroll.DragEnter += PreviewWindowsDrop;
+        ColumnScroll.DragOver += PreviewWindowsDrop;
+        ColumnScroll.DragLeave += (_, _) => HighlightDropTarget(null);
+        ColumnScroll.Drop += ReceiveWindowsDrop;
+        ColumnScroll.DragStarting += SupplyWindowsFiles;
+
         AddHandler(PointerPressedEvent, new PointerEventHandler(PrepareDrag), handledEventsToo: true);
         AddHandler(PointerMovedEvent, new PointerEventHandler(TrackDrag), handledEventsToo: true);
         AddHandler(PointerReleasedEvent, new PointerEventHandler(DropFiles), handledEventsToo: true);
@@ -38,18 +44,32 @@ public sealed partial class BrowserPane
             return;
         }
 
+        if (outboundFiles is not null) return;
+
         FinishDrag();
+        FinishMarquee();
         suppressTap = false;
         var point = args.GetCurrentPoint(this);
         if (IsTransferring || navigationRequests.Count > 0 || !point.Properties.IsLeftButtonPressed ||
-            FindRow(args.OriginalSource) is not { Entry.IsLink: false } row ||
-            navigation.Active is not { } active || !panes.TryGetValue(active, out var column))
+            FindDragColumn(args.OriginalSource) is not { } column)
         {
             return;
         }
 
-        BrowserEntry[] entries = column.Rows.Contains(row) && navigation.Selected.Contains(row.Entry.Path)
-            ? SelectedEntries(column) : [row.Entry];
+        var row = FindFileClickRow(args.OriginalSource);
+        if (row is null)
+        {
+            SetActive(column.Navigation);
+            marquee = new Marquee(column, args.Pointer, point.Position,
+                ModifierDown(Windows.System.VirtualKey.Control) ? navigation.Selected.ToArray() : []);
+            return;
+        }
+        if (row.Entry.IsLink)
+        {
+            return;
+        }
+
+        BrowserEntry[] entries = navigation.Selected.Contains(row.Entry.Path) ? SelectedEntries(column) : [row.Entry];
         if (entries.Any(entry => entry.IsLink))
         {
             return;
@@ -58,11 +78,16 @@ public sealed partial class BrowserPane
         fileDrag = new FileDrag(args.Pointer, point.Position, sources);
     }
 
-    private void TrackDrag(object sender, PointerRoutedEventArgs args)
+    private async void TrackDrag(object sender, PointerRoutedEventArgs args)
     {
         if (columnDrag?.Pointer.PointerId == args.Pointer.PointerId)
         {
             TrackColumnDrag(args);
+            return;
+        }
+        if (marquee?.Pointer.PointerId == args.Pointer.PointerId)
+        {
+            TrackMarquee(args);
             return;
         }
         if (fileDrag is not { } drag || drag.Pointer.PointerId != args.Pointer.PointerId)
@@ -85,12 +110,24 @@ public sealed partial class BrowserPane
                 return;
             }
 
+            if (!CapturePointer(args.Pointer))
+            {
+                FinishDrag();
+                return;
+            }
             suppressTap = true;
-            CapturePointer(args.Pointer);
+            drag.WindowsItems = PrepareWindowsItemsAsync(drag.Sources);
         }
 
-        UpdateDrop(FindDrop(args, drag.Sources), point.Position);
         args.Handled = true;
+        if (!new Rect(0, 0, ActualWidth, ActualHeight).Contains(point.Position))
+        {
+            var screenPoint = args.GetCurrentPoint(null);
+            FinishDrag();
+            await StartWindowsDragAsync(screenPoint, drag.WindowsItems!);
+            return;
+        }
+        UpdateDrop(FindDrop(args, drag.Sources), point.Position);
     }
 
     private async void DropFiles(object sender, PointerRoutedEventArgs args)
@@ -98,6 +135,12 @@ public sealed partial class BrowserPane
         if (columnDrag?.Pointer.PointerId == args.Pointer.PointerId)
         {
             DropColumn(args);
+            return;
+        }
+        if (marquee?.Pointer.PointerId == args.Pointer.PointerId)
+        {
+            args.Handled |= suppressTap;
+            FinishMarquee();
             return;
         }
         if (fileDrag is not { } drag || drag.Pointer.PointerId != args.Pointer.PointerId)
@@ -122,6 +165,10 @@ public sealed partial class BrowserPane
 
     private void CancelDrag(object sender, PointerRoutedEventArgs args)
     {
+        if (marquee?.Pointer.PointerId == args.Pointer.PointerId)
+        {
+            FinishMarquee();
+        }
         if (columnDrag?.Pointer.PointerId == args.Pointer.PointerId)
         {
             FinishColumnDrag();
@@ -134,34 +181,32 @@ public sealed partial class BrowserPane
 
     private FolderDrop? FindDrop(PointerRoutedEventArgs args, string[] sources)
     {
-        Point position = args.GetCurrentPoint(this).Position;
-        if (!BoundsOf(ColumnScroll).Contains(position))
-        {
-            return null;
-        }
+        var destination = FindDropFolder(args.GetCurrentPoint(this).Position, args.GetCurrentPoint(null).Position);
+        if (destination is null) return null;
+
+        string folder = destination.Path;
+        bool sameDrive = sources.All(source => LocalPaths.Comparer.Equals(Path.GetPathRoot(source), Path.GetPathRoot(folder)));
+        bool shift = ModifierDown(Windows.System.VirtualKey.Shift);
+        bool copy = !shift && (!sameDrive || ModifierDown(Windows.System.VirtualKey.Control));
+        bool valid = sources.All(source => !ContainsPath(source, folder)) &&
+            (copy || (sameDrive && sources.Any(source => !LocalPaths.Comparer.Equals(Path.GetDirectoryName(source), folder))));
+        return valid ? destination with { Kind = copy ? FileTransferKind.Copy : FileTransferKind.Move } : null;
+    }
+
+    private FolderDrop? FindDropFolder(Point position, Point hostPosition)
+    {
+        if (!BoundsOf(ColumnScroll).Contains(position)) return null;
 
         foreach (FolderColumn column in panes.Values)
         {
-            if (!BoundsOf(column.Card).Contains(position))
-            {
-                continue;
-            }
+            if (!BoundsOf(column.Card).Contains(position) || HasRequest(column.Navigation)) continue;
 
-            BrowserRow? row = VisualTreeHelper.FindElementsInHostCoordinates(
-                    args.GetCurrentPoint(null).Position, column.List)
+            BrowserRow? row = VisualTreeHelper.FindElementsInHostCoordinates(hostPosition, column.List)
                 .Select(FindRow).OfType<BrowserRow>().FirstOrDefault();
-            if (row is { Entry.IsLink: true, Entry.IsFolder: true })
-            {
-                return null;
-            }
+            if (row is { Entry.IsLink: true, Entry.IsFolder: true }) return null;
+
             BrowserRow? folderRow = row is { Entry.IsFolder: true } ? row : null;
-            string folder = folderRow?.Entry.Path ?? column.Navigation.Path;
-            bool sameDrive = sources.All(source => LocalPaths.Comparer.Equals(Path.GetPathRoot(source), Path.GetPathRoot(folder)));
-            bool shift = ModifierDown(Windows.System.VirtualKey.Shift);
-            bool copy = !shift && (!sameDrive || ModifierDown(Windows.System.VirtualKey.Control));
-            bool valid = sources.All(source => !ContainsPath(source, folder)) &&
-                (copy || (sameDrive && sources.Any(source => !LocalPaths.Comparer.Equals(Path.GetDirectoryName(source), folder))));
-            return valid ? new FolderDrop(column, folderRow, folder, copy ? FileTransferKind.Copy : FileTransferKind.Move) : null;
+            return new FolderDrop(column, folderRow, folderRow?.Entry.Path ?? column.Navigation.Path, FileTransferKind.Copy);
         }
 
         return null;
@@ -174,19 +219,7 @@ public sealed partial class BrowserPane
     {
         if (folderDrop != target || DragBadge.Visibility != Visibility.Visible)
         {
-            ClearDropHighlight();
-            folderDrop = target;
-            if (target?.Row is { } row)
-            {
-                row.SetDropTarget(true);
-            }
-            else if (target is not null)
-            {
-                var accent = (Brush)Resources["DropTargetBrush"];
-                target.Column.Card.BorderBrush = accent;
-                target.Column.Heading.Background = (Brush)Resources["ActiveColumnBrush"];
-            }
-
+            HighlightDropTarget(target);
             bool copy = target?.Kind == FileTransferKind.Copy;
             DragIcon.Glyph = target is null ? "\uE711" : copy ? "\uE8C8" : "\uE72A";
             DragLabel.Text = target is null ? "Can't drop here"
@@ -195,6 +228,22 @@ public sealed partial class BrowserPane
         }
         Canvas.SetLeft(DragBadge, Math.Clamp(position.X + 16, 0, Math.Max(0, ActualWidth - DragBadge.DesiredSize.Width - 4)));
         Canvas.SetTop(DragBadge, Math.Clamp(position.Y + 16, 0, Math.Max(0, ActualHeight - 35)));
+    }
+
+    private void HighlightDropTarget(FolderDrop? target)
+    {
+        if (folderDrop == target) return;
+        ClearDropHighlight();
+        folderDrop = target;
+        if (target?.Row is { } row)
+        {
+            row.SetDropTarget(true);
+        }
+        else if (target is not null)
+        {
+            target.Column.Card.BorderBrush = (Brush)Resources["DropTargetBrush"];
+            target.Column.Heading.Background = (Brush)Resources["ActiveColumnBrush"];
+        }
     }
 
     private void ClearDropHighlight()
@@ -220,11 +269,13 @@ public sealed partial class BrowserPane
 
         fileDrag = null;
         ReleasePointerCapture(drag.Pointer);
-        ClearDropHighlight();
-        folderDrop = null;
+        HighlightDropTarget(null);
         DragBadge.Visibility = Visibility.Collapsed;
     }
 
-    private sealed record FileDrag(Pointer Pointer, Point Start, string[] Sources);
+    private sealed record FileDrag(Pointer Pointer, Point Start, string[] Sources)
+    {
+        public Task<WindowsDragItems>? WindowsItems { get; set; }
+    }
     private sealed record FolderDrop(FolderColumn Column, BrowserRow? Row, string Path, FileTransferKind Kind);
 }

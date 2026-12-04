@@ -100,7 +100,7 @@ public sealed partial class BrowserPane
             watchTimer.Start();
             return;
         }
-        bool refreshGit = false;
+
         foreach (string path in changedFolders.ToArray())
         {
             if (refreshingListings.ContainsKey(path) || listings.GetValueOrDefault(path)?.IsLoading == true)
@@ -111,7 +111,7 @@ public sealed partial class BrowserPane
             if (listings.ContainsKey(path))
             {
                 RefreshListing(path);
-                refreshGit = true;
+
             }
         }
         if (searchNeedsRefresh && searchWork is null)
@@ -119,10 +119,7 @@ public sealed partial class BrowserPane
             searchNeedsRefresh = false;
             _ = SearchAsync(clearResults: false);
         }
-        if (refreshGit)
-        {
-            MarkGitChanged();
-        }
+
         if (changedFolders.Count > 0 || searchNeedsRefresh)
         {
             watchTimer.Start();

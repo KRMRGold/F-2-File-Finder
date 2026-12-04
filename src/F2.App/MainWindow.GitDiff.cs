@@ -3,19 +3,26 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.Storage.Streams;
 
 namespace F2.App;
 
-internal sealed record GitDiffPreview(string Path, GitDiffView View, string Text);
+internal sealed record GitDiffPreview(string Path, GitDiffView View, string Text, GitImagePair? Images = null);
 
 public sealed partial class MainWindow
 {
     private bool diffOpen;
+    private GitDiffPreview? visibleDiff;
 
     private void CloseDiff(object sender, RoutedEventArgs args) => Browser.DismissGitPreview();
 
-    private void UpdateGitPreview(GitDiffPreview? preview)
+    private async void UpdateGitPreview(GitDiffPreview? preview)
     {
+        visibleDiff = preview;
+        GitBeforeImage.Source = GitAfterImage.Source = null;
+        GitImageDiff.Visibility = Visibility.Collapsed;
+        DiffScroll.Visibility = Visibility.Visible;
         if (preview is null)
         {
             if (diffOpen)
@@ -70,5 +77,42 @@ public sealed partial class MainWindow
         }
         UpdateEditorLayout();
         DiffScroll.ChangeView(null, 0, null, disableAnimation: true);
+
+        if (preview.Images is { } pair)
+        {
+            var before = await DecodeGitImageAsync(pair.Before);
+            var after = await DecodeGitImageAsync(pair.After);
+            if (!ReferenceEquals(visibleDiff, preview) || (before is null && after is null)) return;
+            GitBeforeImage.Source = before;
+            GitAfterImage.Source = after;
+            GitBeforeMissing.Visibility = before is null ? Visibility.Visible : Visibility.Collapsed;
+            GitAfterMissing.Visibility = after is null ? Visibility.Visible : Visibility.Collapsed;
+            GitImageDiff.Visibility = Visibility.Visible;
+            DiffScroll.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private static async Task<BitmapImage?> DecodeGitImageAsync(byte[]? bytes)
+    {
+        if (bytes is null) return null;
+        try
+        {
+            using var source = new InMemoryRandomAccessStream();
+            using (var writer = new DataWriter(source))
+            {
+                writer.WriteBytes(bytes);
+                await writer.StoreAsync();
+                writer.DetachStream();
+            }
+            source.Seek(0);
+            var image = new BitmapImage { DecodePixelWidth = 640 };
+            await image.SetSourceAsync(source);
+            return image;
+        }
+        catch (Exception error) when (error is IOException or ArgumentException or
+                                     System.Runtime.InteropServices.COMException or InvalidOperationException)
+        {
+            return null;
+        }
     }
 }
