@@ -37,6 +37,17 @@ public sealed partial class BrowserPane
         }
     }
 
+    private async void OpenPreviewImage(object sender, DoubleTappedRoutedEventArgs args)
+    {
+        if (stopped || PreviewImage.Source is null || previewPath is not { } path)
+        {
+            return;
+        }
+
+        args.Handled = true;
+        await OpenDefaultAsync(path);
+    }
+
     private void BrowseImagesWithWheel(object sender, PointerRoutedEventArgs args)
     {
         var wheel = args.GetCurrentPoint(PreviewCard).Properties;

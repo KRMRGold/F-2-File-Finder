@@ -395,8 +395,10 @@ public sealed partial class BrowserPane : UserControl
             }
             bool hasColumn = active is not null;
             bool navigatingActive = navigationRequests.Any(request => request.Anchor == active);
-            EmptyCard.Visibility = hasColumn ? Visibility.Collapsed : Visibility.Visible;
-            ColumnScroll.Visibility = hasColumn ? Visibility.Visible : Visibility.Collapsed;
+            bool hasVisibleColumn = hasColumn || RecycleColumn.Visibility == Visibility.Visible;
+            EmptyCard.Visibility = hasVisibleColumn ? Visibility.Collapsed : Visibility.Visible;
+            ColumnScroll.Visibility = hasVisibleColumn ? Visibility.Visible : Visibility.Collapsed;
+            UpdateRecycleControls();
             BackButton.IsEnabled = !IsTransferring && active?.Back is not null;
             ForwardButton.IsEnabled = !IsTransferring && active?.Forward is not null;
             RefreshButton.IsEnabled = !IsTransferring && hasColumn && !navigatingActive;

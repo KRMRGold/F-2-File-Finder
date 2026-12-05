@@ -303,5 +303,6 @@ public sealed partial class BrowserPane
             IsTransferring = false;
             Render();
         }
+        await ReadRecycleColumnAsync();
     }
 }

@@ -111,6 +111,17 @@ public sealed partial class BrowserPane
             IsTransferring = false;
             Render();
         }
+        await ReadRecycleColumnAsync();
+    }
+
+    private void ForgetRecycledUndoEntries(HashSet<string> removedPaths)
+    {
+        var remaining = undo.Reverse().Select(step =>
+            new UndoStep(step.Action, new Queue<UndoItem>(step.Items.Where(item =>
+                item.Recycled?.RecyclePath is not { } path || !removedPaths.Contains(path)))))
+            .Where(step => step.Items.Count > 0).ToArray();
+        undo.Clear();
+        foreach (UndoStep step in remaining) undo.Push(step);
     }
 
     private sealed record UndoStep(string Action, Queue<UndoItem> Items);

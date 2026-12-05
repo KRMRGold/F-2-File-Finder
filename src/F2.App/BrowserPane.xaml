@@ -85,6 +85,7 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
             <Button x:Name="BackButton" Style="{StaticResource ToolbarIcon}" Click="GoBack"
@@ -131,6 +132,10 @@
                     ToolTipService.ToolTip="Search active folder (Ctrl+F)" AutomationProperties.Name="Search active folder" IsEnabled="False">
                 <FontIcon Glyph="&#xE721;" FontSize="14" />
             </Button>
+            <Button x:Name="RecycleBinButton" Grid.Column="10" Style="{StaticResource ToolbarIcon}" Click="OpenRecycleColumn"
+                    ToolTipService.ToolTip="Open Recycle Bin" AutomationProperties.Name="Open Recycle Bin">
+                <FontIcon Glyph="&#xE74D;" FontSize="13" />
+            </Button>
             <ToggleButton x:Name="GitToggle" Grid.Column="9" Height="27" MinHeight="0" Padding="8,1"
                           Content="Git" FontSize="12" Click="ToggleGit"
                           ToolTipService.ToolTip="Git changes and commits" AutomationProperties.Name="Git changes and commits" />
@@ -161,7 +166,62 @@
             <ScrollViewer x:Name="ColumnScroll" Visibility="Collapsed" HorizontalScrollMode="Enabled"
                           HorizontalScrollBarVisibility="Auto" VerticalScrollMode="Disabled"
                           VerticalScrollBarVisibility="Disabled">
-                <StackPanel x:Name="ColumnStrip" Orientation="Horizontal" />
+                                <StackPanel x:Name="ColumnStrip" Orientation="Horizontal">
+                    <Border x:Name="RecycleColumn" Width="318" Visibility="Collapsed" Padding="6"
+                            Style="{StaticResource BrowserCard}">
+                        <Grid RowSpacing="5">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <Grid ColumnSpacing="5">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="Recycle Bin" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                <Button x:Name="RecycleRefresh" Grid.Column="1" Click="RefreshRecycleColumn"
+                                        Style="{StaticResource ToolbarIcon}" AutomationProperties.Name="Refresh Recycle Bin"
+                                        ToolTipService.ToolTip="Refresh Recycle Bin">
+                                    <FontIcon Glyph="&#xE72C;" FontSize="12" />
+                                </Button>
+                                <Button x:Name="RecycleClose" Grid.Column="2" Click="CloseRecycleColumn"
+                                        Style="{StaticResource ToolbarIcon}" AutomationProperties.Name="Close Recycle Bin column"
+                                        ToolTipService.ToolTip="Close Recycle Bin column">
+                                    <FontIcon Glyph="&#xE711;" FontSize="12" />
+                                </Button>
+                            </Grid>
+                            <ListView x:Name="RecycleItems" Grid.Row="1" SelectionMode="Extended"
+                                      SelectionChanged="RecycleSelectionChanged" ItemContainerStyle="{StaticResource BrowserItemStyle}"
+                                      AutomationProperties.Name="Deleted items">
+                                <ListView.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Padding="0,4" ToolTipService.ToolTip="{Binding OriginalFolder}">
+                                            <TextBlock Text="{Binding Name}" FontSize="12" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{Binding OriginalFolder}" FontSize="11" TextTrimming="CharacterEllipsis"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            <TextBlock Text="{Binding DeletedLabel}" FontSize="11"
+                                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListView.ItemTemplate>
+                            </ListView>
+                            <TextBlock x:Name="RecycleFeedback" Grid.Row="2" FontSize="11" TextWrapping="Wrap"
+                                       AutomationProperties.LiveSetting="Polite" />
+                            <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="4">
+                                <Button x:Name="RecycleRestore" Content="Restore" Click="RestoreRecycleSelection"
+                                        FontSize="11" Padding="7,3" IsEnabled="False" />
+                                <Button x:Name="RecycleDelete" Content="Delete permanently" Click="DeleteRecycleSelection"
+                                        FontSize="11" Padding="7,3" IsEnabled="False" />
+                                <Button x:Name="RecycleEmpty" Content="Empty bin" Click="EmptyRecycleColumn"
+                                        FontSize="11" Padding="7,3" IsEnabled="False" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+                </StackPanel>
             </ScrollViewer>
         </Grid>
 
@@ -177,7 +237,8 @@
                 <Border CornerRadius="4" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
                     <Grid>
                         <Image x:Name="PreviewImage" Stretch="Uniform"
-                               ToolTipService.ToolTip="Scroll to browse images in this folder" />
+                               DoubleTapped="OpenPreviewImage"
+                               ToolTipService.ToolTip="Double-click to open. Scroll to browse images in this folder." />
                         <TextBlock x:Name="PreviewState" HorizontalAlignment="Center" VerticalAlignment="Center"
                                    TextWrapping="Wrap" Margin="8" FontSize="12" />
                     </Grid>

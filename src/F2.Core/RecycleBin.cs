@@ -7,7 +7,7 @@ public sealed record RecycledItem(string OriginalPath, string? RecyclePath);
 public sealed record RecycleResult(IReadOnlyList<RecycledItem> Completed, string? Error);
 
 [SupportedOSPlatform("windows")]
-public static class RecycleBin
+public static partial class RecycleBin
 {
     private const uint NoConnectedElements = 0x2000;
     private const uint NoConfirmation = 0x0010;
@@ -173,7 +173,7 @@ public static class RecycleBin
         void MoveItems(nint items, IShellItem destination);
         void CopyItem(IShellItem item, IShellItem destination, [MarshalAs(UnmanagedType.LPWStr)] string name, nint sink);
         void CopyItems(nint items, IShellItem destination);
-        void DeleteItem(IShellItem item, IFileOperationProgressSink sink);
+        void DeleteItem(IShellItem item, IFileOperationProgressSink? sink);
         void DeleteItems(nint items);
         void NewItem(IShellItem destination, uint attributes, [MarshalAs(UnmanagedType.LPWStr)] string name,
             [MarshalAs(UnmanagedType.LPWStr)] string templateName, nint sink);
