@@ -2,7 +2,7 @@
 
 > **Project status:** Prototype candidate
 >
-> **Design version:** 0.11.0
+> **Design version:** 0.12.0
 >
 > **Target platform:** Windows 11 x64
 >
@@ -156,6 +156,7 @@ These are not commitments for the first implementation:
 - Bookmarks or favorite locations.
 - Detachable or independently movable panels.
 - **Live Markdown editing.** Render Markdown automatically as it is edited. Explore inline rendering or a live preview beside the editor so the document can stay editable without switching modes.
+- **Context-aware Git navigation.** While the Git panel is open, explicitly selecting an open folder column should show the repository containing that column's folder (including when the folder is a subdirectory of a repository). Keep the existing repository selector and overview available; a manual repository selection remains active until the user deliberately selects a column again, including reselecting the already-active column. A non-repository folder should show a clear no-repository state rather than leave another repository's actions active. Reuse the existing active-column and repository discovery logic, preserve per-repository Git enablement and explicit write confirmations, and cancel or ignore stale status reads when switching quickly. Do not switch the action target during an in-progress Git operation. Verify switching between two repository columns, within one repository, to a non-repository column, and back from manual selection. This is planned work, not implemented.
 
 Add these only when the core navigation model is working and the feature has a clear benefit.
 
