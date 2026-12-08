@@ -2,7 +2,7 @@
 
 > **Project status:** Prototype candidate
 >
-> **Design version:** 0.12.0
+> **Design version:** 0.13.0
 >
 > **Target platform:** Windows 11 x64
 >
@@ -142,7 +142,7 @@ Establish the core browsing experience before expanding into a full Explorer rep
 
 These are not commitments for the first implementation:
 
-- **External drag-and-drop.** Copy local files and folders between F-2 and Windows apps that support file drops.
+- **External drag-and-drop compatibility.** Basic cross-application copy drag-and-drop is implemented (see the 0.6.0 and 0.8.0 records in §11). Future work: verify and, where necessary, improve outbound drag-and-drop into applications such as Discord, web browser file-upload targets, and other apps that accept local files. Drag a file or image directly from its name/icon in a column, including multiple selected files, and preserve the original files. Use the existing Windows drag-and-drop implementation; investigate standard file-drop interoperability and the custom-to-native drag handoff if a target rejects the drop. Test single images, ordinary files, multi-file selection, canceled/rejected drops, and regression of internal moves/copies and external File Explorer drops. A drop should only hand files to the destination application; sending or uploading remains under that application's normal user controls. Discord compatibility is not yet verified.
 
 - Vertical Miller Columns and more advanced responsive layouts.
 - Tabs or saved browsing sessions.
