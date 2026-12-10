@@ -13,6 +13,12 @@ public sealed partial class BrowserPane
 
     private async void OpenRecycleColumn(object sender, RoutedEventArgs args)
     {
+        if (RecycleColumn.Visibility == Visibility.Visible)
+        {
+            if (RecycleClose.IsEnabled) CloseRecycleColumn(sender, args);
+            return;
+        }
+
         RecycleColumn.Visibility = Visibility.Visible;
         Render();
         RecycleColumn.UpdateLayout();

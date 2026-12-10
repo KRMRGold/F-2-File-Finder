@@ -83,14 +83,31 @@
                         </Grid>
                     </StackPanel>
                 </Border>
-                <TabView x:Name="Tabs" Grid.Row="2" VerticalAlignment="Stretch" IsAddTabButtonVisible="False"
+                <Grid Grid.Row="2">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition x:Name="MarkdownColumn" Width="0" />
+                    </Grid.ColumnDefinitions>
+                    <TabView x:Name="Tabs" VerticalAlignment="Stretch" IsAddTabButtonVisible="False"
                          TabWidthMode="SizeToContent" CanDragTabs="False" CanReorderTabs="False"
                          SelectionChanged="TabChanged" TabCloseRequested="CloseTabRequested">
                     <TabView.Resources>
                         <SolidColorBrush x:Key="TabViewItemHeaderBackgroundSelected"
                                          Color="{ThemeResource SystemAccentColor}" Opacity="0.32" />
                     </TabView.Resources>
-                </TabView>
+                    </TabView>
+                    <Border x:Name="MarkdownPane" Grid.Column="1" Margin="8,0,0,0" Visibility="Collapsed"
+                            BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" CornerRadius="6">
+                        <Grid>
+                            <ScrollViewer x:Name="MarkdownScroll" Padding="12,10"
+                                          HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
+                                          AutomationProperties.Name="Rendered Markdown">
+                                <StackPanel x:Name="MarkdownContent" Spacing="7" />
+                            </ScrollViewer>
+                            <TextBlock x:Name="MarkdownNotice" Margin="12" TextWrapping="Wrap" FontSize="12" />
+                        </Grid>
+                    </Border>
+                </Grid>
                 <TextBlock x:Name="EditorStatus" Grid.Row="3" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" />
             </Grid>

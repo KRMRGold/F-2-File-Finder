@@ -142,14 +142,14 @@ public sealed partial class BrowserPane
         menu.ShowAt(GitRepositoryMenu);
     }
 
-    private void SelectGitRepository(string? root)
+    private void SelectGitRepository(string? root, bool refresh = true)
     {
         if (gitWriting || IsTransferring) return;
         gitOverviewMode = false;
         GitOverview.Visibility = Visibility.Collapsed;
         GitDetails.Visibility = Visibility.Visible;
         selectedGitRoot = root;
-        UpdateGitFolder(GitLocation, force: true);
+        UpdateGitFolder(GitLocation, force: refresh);
     }
 
     private sealed record RememberedGitRepository(string Root, LocalFileIdentity Marker);

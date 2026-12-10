@@ -27,9 +27,19 @@ public sealed partial class BrowserPane
 
     internal bool HasGitConflict(string path) => gitPaths.Get(path, isFolder: false).HasFlag(GitPathState.Conflict);
 
-    private void ToggleGit(object sender, RoutedEventArgs args)
+    private void ToggleGit(object sender, RoutedEventArgs args) =>
+        SetGitPanelVisible(GitToggle.IsChecked == true);
+
+    private void CloseGitPanel(object sender, RoutedEventArgs args)
     {
-        bool visible = GitToggle.IsChecked == true;
+        if (gitWriting || IsTransferring) return;
+        GitToggle.IsChecked = false;
+        SetGitPanelVisible(false);
+        GitToggle.Focus(FocusState.Programmatic);
+    }
+
+    private void SetGitPanelVisible(bool visible)
+    {
         GitPanel.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         if (visible)
         {
@@ -65,14 +75,16 @@ public sealed partial class BrowserPane
             return;
         }
 
-        if (force || !LocalPaths.Comparer.Equals(gitFolder, folder))
+        if (force || gitRead?.IsCancellationRequested == true || !LocalPaths.Comparer.Equals(gitFolder, folder))
         {
-            _ = LoadGitAsync(folder);
+            _ = LoadGitAsync(folder, reuseRepositoryStatus: !force);
         }
     }
 
-    private async Task LoadGitAsync(string folder, string? notice = null)
+    private async Task LoadGitAsync(string folder, string? notice = null, bool reuseRepositoryStatus = false)
     {
+        GitBrowserState? current = reuseRepositoryStatus && gitRepository is { } priorRepository && gitStatus is { } priorStatus
+            ? new GitBrowserState(priorRepository.Root, priorRepository, priorStatus, null, null) : null;
         gitFolder = folder;
         gitRead?.Cancel();
         using var read = new CancellationTokenSource();
@@ -85,7 +97,7 @@ public sealed partial class BrowserPane
 
         try
         {
-            GitBrowserState result = await Task.Run(() => ReadGitRepositoryAsync(folder, read.Token), read.Token);
+            GitBrowserState result = await Task.Run(() => ReadGitRepositoryAsync(folder, read.Token, current), read.Token);
             if (read.IsCancellationRequested)
             {
                 return;
@@ -137,7 +149,7 @@ public sealed partial class BrowserPane
         }
     }
 
-    private static async Task<GitBrowserState> ReadGitRepositoryAsync(string folder, CancellationToken token)
+    private static async Task<GitBrowserState> ReadGitRepositoryAsync(string folder, CancellationToken token, GitBrowserState? current = null)
     {
         string? root = null;
         try
@@ -146,6 +158,7 @@ public sealed partial class BrowserPane
             root = GitRepository.FindWorkingTreeRoot(folder);
             if (root is null) return new GitBrowserState(null, null, null, null, null);
             if (!IsGitEnabled(root)) return new GitBrowserState(root, null, null, null, root);
+            if (current is not null && LocalPaths.Comparer.Equals(current.Root, root)) return current;
 
             var repository = await OpenEnabledGitAsync(root, token).ConfigureAwait(false);
             GitStatus status = await repository.StatusAsync(token).ConfigureAwait(false);
@@ -312,6 +325,7 @@ public sealed partial class BrowserPane
         }
         bool ready = gitRead is null && !gitWriting && !IsTransferring;
         GitRefresh.IsEnabled = ready;
+        GitDetailsClose.IsEnabled = !gitWriting && !IsTransferring;
         GitEnable.IsEnabled = ready;
         GitRepositoryMenu.IsEnabled = !gitWriting && !IsTransferring;
         GitFileView.IsEnabled = ready;
@@ -627,9 +641,9 @@ public sealed partial class BrowserPane
         }
         finally
         {
-            IsTransferring = false;
-            await LoadGitAsync(GitLocation ?? folder, message);
+            await LoadGitAsync(folder, message);
             gitWriting = false;
+            IsTransferring = false;
             UpdateGitButtons();
             Render();
         }

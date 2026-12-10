@@ -108,7 +108,7 @@ public sealed partial class BrowserPane
         var column = new FolderColumn(state, panel, card, list, footer, up, heading, label, sort, close);
         up.Click += async (_, _) =>
         {
-            SetActive(state);
+            SetActive(state, explicitSelection: true);
             if (state.Parent is { } parent)
             {
                 await NavigateAsync(state, parent);
@@ -118,7 +118,7 @@ public sealed partial class BrowserPane
         {
             if (!suppressHeaderClick)
             {
-                SetActive(state);
+                SetActive(state, explicitSelection: true);
             }
         };
         heading.AddHandler(PointerPressedEvent, new PointerEventHandler((_, args) => PrepareColumnDrag(column, args)),
@@ -316,7 +316,7 @@ public sealed partial class BrowserPane
             {
                 return;
             }
-            SetActive(column.Navigation);
+            SetActive(column.Navigation, explicitSelection: true);
             var hit = args.PointerDeviceType == PointerDeviceType.Mouse
                 ? FindFileClickRow(args.OriginalSource) : FindRow(args.OriginalSource);
             if (hit is not { } row)
@@ -352,7 +352,7 @@ public sealed partial class BrowserPane
                     ? FindFileClickRow(args.OriginalSource) : FindRow(args.OriginalSource)) is { } row)
             {
                 args.Handled = true;
-                SetActive(column.Navigation);
+                SetActive(column.Navigation, explicitSelection: true);
                 await ActivateAsync(row.Entry, column.Navigation);
             }
         };

@@ -26,7 +26,15 @@ public sealed partial class MainWindow : Window
         AppWindow.Resize(new SizeInt32(1150, 730));
         AppWindow.SetIcon("shell32.dll,-4");
         AppWindow.Closing += WindowClosing;
-        Closed += (_, _) => Browser.Stop();
+        Closed += (_, _) =>
+        {
+            Browser.Stop();
+            StopMarkdownPreview();
+        };
+        markdownTimer = DispatcherQueue.CreateTimer();
+        markdownTimer.IsRepeating = false;
+        markdownTimer.Interval = TimeSpan.FromMilliseconds(180);
+        markdownTimer.Tick += RenderMarkdownPreview;
         Browser.OwnerId = AppWindow.Id;
         Browser.ShellOwner = WinRT.Interop.WindowNative.GetWindowHandle(this);
         Activated += (_, args) =>
@@ -364,6 +372,7 @@ public sealed partial class MainWindow : Window
         ToolTipService.SetToolTip(DocumentPath, active?.Path);
         EditorStatus.Text = editorMessage ?? (active?.IsDirty == true ? "Unsaved changes" : "");
         UpdateConflictPanel();
+        UpdateEditorLayout();
     }
 
     private void ShowEditor(object sender, RoutedEventArgs args)
@@ -387,12 +396,25 @@ public sealed partial class MainWindow : Window
         DiffPanel.Visibility = diffOpen ? Visibility.Visible : Visibility.Collapsed;
         EditorSplitter.Visibility = editorOpen || diffOpen ? Visibility.Visible : Visibility.Collapsed;
         double available = Math.Max(200, Root.ActualWidth - 400);
-        EditorColumn.Width = new GridLength(editorOpen || diffOpen ? Math.Min(editorWidth, available) : 0);
+        bool showMarkdown = editorOpen && !diffOpen && IsMarkdownDocument(workspace.Active);
+        MarkdownPane.Visibility = showMarkdown ? Visibility.Visible : Visibility.Collapsed;
+        MarkdownColumn.Width = showMarkdown ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        double width = showMarkdown ? markdownEditorWidth : editorWidth;
+        EditorColumn.Width = new GridLength(editorOpen || diffOpen ? Math.Min(width, available) : 0);
+        ScheduleMarkdownPreview();
     }
 
     private void ResizeEditor(object sender, DragDeltaEventArgs args)
     {
-        editorWidth = Math.Clamp(EditorColumn.Width.Value - args.HorizontalChange, 200, Math.Max(200, Root.ActualWidth - 400));
+        double width = Math.Clamp(EditorColumn.Width.Value - args.HorizontalChange, 200, Math.Max(200, Root.ActualWidth - 400));
+        if (MarkdownPane.Visibility == Visibility.Visible)
+        {
+            markdownEditorWidth = width;
+        }
+        else
+        {
+            editorWidth = width;
+        }
         UpdateEditorLayout();
     }
 

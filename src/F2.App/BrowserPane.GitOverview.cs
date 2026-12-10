@@ -264,6 +264,7 @@ public sealed partial class BrowserPane
     private void UpdateGitOverviewButtons()
     {
         GitScanButton.IsEnabled = GitOverviewRefresh.IsEnabled = CanUseOverview;
+        GitOverviewClose.IsEnabled = !gitWriting && !IsTransferring;
         GitCheckRemotes.IsEnabled = CanUseOverview &&
             overviewRows.Values.Any(row => row.Status is { } status && CanFetchOverview(status));
     }

@@ -297,13 +297,17 @@ public sealed partial class BrowserPane : UserControl
 
     private bool HasRequest(ColumnNavigation column) => navigationRequests.Any(request => request.Anchor == column);
 
-    private void SetActive(ColumnNavigation column)
+    private void SetActive(ColumnNavigation column, bool explicitSelection = false)
     {
         if (navigation.Active != column)
         {
             navigation.Activate(column);
             UpdateAddress();
             ScheduleRender(immediate: true);
+        }
+        if (explicitSelection && GitPanel.Visibility == Visibility.Visible && (gitOverviewMode || selectedGitRoot is not null))
+        {
+            SelectGitRepository(null, refresh: false);
         }
     }
 
