@@ -2,7 +2,7 @@
 
 > **Project status:** Prototype candidate
 >
-> **Design version:** 0.13.0
+> **Design version:** 0.13.1
 >
 > **Target platform:** Windows 11 x64
 >
@@ -150,6 +150,7 @@ These are not commitments for the first implementation:
 - **Subtle column resizing.** Hide the gray divider at rest. Make a small area in the gap between columns draggable, with a resize cursor on hover. Give the last column a similar grab area at its outer right edge.
 - **Select the address on click.** On the first click into the address bar, highlight the full active folder path so it is ready to copy or replace. Allow normal cursor placement on subsequent clicks.
 
+- **Compact editor and Markdown preview layout.** Add a clearly accessible toggle to show or hide the rendered Markdown preview independently of the text editor; collapsing the preview must reclaim its space and preserve the open document and unsaved edits. Place the editor area (including the Show editor control when collapsed) directly below the main toolbar rather than above it. Reduce unnecessary empty space along the right and bottom edges so browsing and editing use the available window area. Keep only useful padding, resize handles, and required status controls. Verify preview toggling, editor placement and reclaimed space at normal and small window sizes without losing column or editor state.
 - Additional file previews and metadata panels.
 - Multiple independent browsing panes.
 - Customizable keyboard shortcuts.
