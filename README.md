@@ -146,6 +146,7 @@ These are not commitments for the first implementation:
 
 - Vertical Miller Columns and more advanced responsive layouts.
 - Tabs or saved browsing sessions.
+- **Recycle Bin icon.** Replace the current icon with a recognizable recycle-bin or recycling symbol while keeping its existing size and layout footprint.
 - **Subtle column resizing.** Hide the gray divider at rest. Make a small area in the gap between columns draggable, with a resize cursor on hover. Give the last column a similar grab area at its outer right edge.
 - **Select the address on click.** On the first click into the address bar, highlight the full active folder path so it is ready to copy or replace. Allow normal cursor placement on subsequent clicks.
 
