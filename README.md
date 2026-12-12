@@ -1,5 +1,12 @@
 # F-2 — Different Windows File Explorer
 
+A Windows file explorer that keeps parent folders visible as you navigate deeper. F-2 combines expandable trees and Miller columns to make directory hierarchy easier to explore.
+
+**Core mechanics:** Expand folders inline, open independent columns, reorder columns, search files, pin locations and review Git changes.
+
+**Development:** Human-directed interaction design and AI-assisted implementation using WinUI 3, C#, .NET 10 and Windows App SDK. Installation, design and verification details follow.
+
+
 > **Project status:** Prototype candidate
 >
 > **Design version:** 0.13.1
