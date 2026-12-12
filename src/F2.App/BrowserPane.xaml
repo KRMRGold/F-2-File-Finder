@@ -64,16 +64,16 @@
         <SolidColorBrush x:Key="DropTargetBrush" Color="{ThemeResource SystemAccentColor}" />
     </UserControl.Resources>
 
-    <Grid RowSpacing="5">
+    <Grid x:Name="BrowserLayout">
         <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <Grid ColumnSpacing="4">
+        <Grid x:Name="BrowserToolbar" ColumnSpacing="4">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
@@ -132,33 +132,34 @@
                     ToolTipService.ToolTip="Search active folder (Ctrl+F)" AutomationProperties.Name="Search active folder" IsEnabled="False">
                 <FontIcon Glyph="&#xE721;" FontSize="14" />
             </Button>
-            <Button x:Name="RecycleBinButton" Grid.Column="10" Style="{StaticResource ToolbarIcon}" Click="OpenRecycleColumn"
-                    ToolTipService.ToolTip="Open Recycle Bin" AutomationProperties.Name="Open Recycle Bin">
-                <FontIcon Glyph="&#xE74D;" FontSize="13" />
-            </Button>
             <ToggleButton x:Name="GitToggle" Grid.Column="9" Height="27" MinHeight="0" Padding="8,1"
                           Content="Git" FontSize="12" Click="ToggleGit"
                           ToolTipService.ToolTip="Git changes and commits" AutomationProperties.Name="Git changes and commits" />
+            <StackPanel Grid.Column="10" Orientation="Horizontal" Spacing="4">
+                <Button x:Name="RecycleBinButton" Style="{StaticResource ToolbarIcon}" Click="OpenRecycleColumn"
+                        ToolTipService.ToolTip="Open Recycle Bin" AutomationProperties.Name="Open Recycle Bin">
+                    <FontIcon FontFamily="Segoe UI Symbol" Glyph="&#x267B;" FontSize="16" />
+                </Button>
+                <Button x:Name="ShowEditorButton" Visibility="Collapsed"
+                        Content="Show editor" Click="ShowEditorClicked" Height="27" MinHeight="0"
+                        Padding="7,0" FontSize="12" />
+            </StackPanel>
         </Grid>
 
-        <StackPanel Grid.Row="1" Spacing="4">
-            <Grid x:Name="SearchBar" Visibility="Collapsed" ColumnSpacing="4">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <TextBox x:Name="SearchBox" AutomationProperties.Name="Search by file or folder name"
-                         TextChanged="SearchTextChanged" KeyDown="SearchKeyDown" />
-                <Button Grid.Column="1" Style="{StaticResource ToolbarIcon}" Click="CloseSearch"
-                        ToolTipService.ToolTip="Close search (Esc)" AutomationProperties.Name="Close folder search">
-                    <FontIcon Glyph="&#xE711;" FontSize="11" />
-                </Button>
-            </Grid>
-            <TextBlock x:Name="Status" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
-                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="11" />
-        </StackPanel>
+        <Grid x:Name="SearchBar" Visibility="Collapsed" ColumnSpacing="4" Margin="0,0,0,4">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBox x:Name="SearchBox" AutomationProperties.Name="Search by file or folder name"
+                     TextChanged="SearchTextChanged" KeyDown="SearchKeyDown" />
+            <Button Grid.Column="1" Style="{StaticResource ToolbarIcon}" Click="CloseSearch"
+                    ToolTipService.ToolTip="Close search (Esc)" AutomationProperties.Name="Close folder search">
+                <FontIcon Glyph="&#xE711;" FontSize="11" />
+            </Button>
+        </Grid>
 
-        <Grid Grid.Row="2">
+        <Grid Grid.Row="1">
             <Border x:Name="EmptyCard" Style="{StaticResource BrowserCard}">
                 <TextBlock Text="Choose a folder to start browsing." Margin="12"
                            HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" />
@@ -225,7 +226,7 @@
             </ScrollViewer>
         </Grid>
 
-        <Border x:Name="PreviewCard" Grid.Row="3" Height="170" Padding="8" Visibility="Collapsed"
+        <Border x:Name="PreviewCard" Grid.Row="2" Height="170" Padding="8" Margin="0,4,0,0" Visibility="Collapsed"
                 PointerWheelChanged="BrowseImagesWithWheel" PointerExited="ResetPreviewWheel"
                 Style="{StaticResource BrowserCard}">
             <Grid ColumnSpacing="12">
@@ -254,7 +255,7 @@
             </Grid>
         </Border>
 
-        <Border x:Name="GitPanel" Grid.Row="4" Visibility="Collapsed" Style="{StaticResource BrowserCard}" Padding="8">
+        <Border x:Name="GitPanel" Grid.Row="3" Visibility="Collapsed" Style="{StaticResource BrowserCard}" Padding="8" Margin="0,4,0,0">
             <Grid>
             <Grid x:Name="GitDetails" Visibility="Collapsed" RowSpacing="6">
                 <Grid.RowDefinitions>
@@ -443,14 +444,18 @@
             </Grid>
         </Border>
 
-        <Thumb Grid.Row="3" Style="{StaticResource PanelResizeGapStyle}"
+        <Thumb Grid.Row="2" Style="{StaticResource PanelResizeGapStyle}"
                Visibility="{Binding Visibility, ElementName=PreviewCard}"
                DragDelta="ResizePreviewPanel" AutomationProperties.Name="Resize image preview" />
-        <Thumb Grid.Row="4" Style="{StaticResource PanelResizeGapStyle}"
+        <Thumb Grid.Row="3" Style="{StaticResource PanelResizeGapStyle}"
                Visibility="{Binding Visibility, ElementName=GitPanel}"
                DragDelta="ResizeGitPanel" AutomationProperties.Name="Resize Git panel" />
 
-        <Canvas Grid.RowSpan="5" IsHitTestVisible="False">
+        <TextBlock x:Name="Status" Grid.Row="4" Visibility="Collapsed" Margin="0,4,0,0" TextWrapping="Wrap"
+                   AutomationProperties.LiveSetting="Polite"
+                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="11" />
+
+        <Canvas Grid.RowSpan="4" IsHitTestVisible="False">
             <Border x:Name="ColumnDropLine" Width="3" CornerRadius="1" Visibility="Collapsed"
                     Background="{StaticResource DropTargetBrush}" />
             <Border x:Name="SelectionBox" Visibility="Collapsed" BorderThickness="1"

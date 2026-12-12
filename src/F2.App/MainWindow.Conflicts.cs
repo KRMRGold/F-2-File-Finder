@@ -6,6 +6,8 @@ namespace F2.App;
 
 public sealed partial class MainWindow
 {
+    private bool conflictPreviewOpen;
+
     private BufferView? ActiveView => Tabs.SelectedItem is TabViewItem tab ? views.GetValueOrDefault(tab) : null;
 
     private static string ToEditorText(string text) => text.Replace("\n", "\r\n", StringComparison.Ordinal);
@@ -72,26 +74,85 @@ public sealed partial class MainWindow
         }
     }
 
-    private void KeepCurrent(object sender, RoutedEventArgs args) => ApplyConflict(block => block.Current);
-    private void KeepIncoming(object sender, RoutedEventArgs args) => ApplyConflict(block => block.Incoming);
-    private void KeepBoth(object sender, RoutedEventArgs args) => ApplyConflict(block => block.Current + block.Incoming);
+    private async void PreviewKeepTop(object sender, RoutedEventArgs args) => await PreviewConflictAsync(0);
+    private async void PreviewKeepBottom(object sender, RoutedEventArgs args) => await PreviewConflictAsync(1);
+    private async void PreviewKeepBoth(object sender, RoutedEventArgs args) => await PreviewConflictAsync(2);
 
-    private void ApplyConflict(Func<MergeConflictHunk, string> choose)
+    private async Task PreviewConflictAsync(int choice)
     {
-        if (busy || ActiveView is not { } view)
-        {
-            return;
-        }
-
+        if (busy || conflictPreviewOpen || Browser.IsTransferring || ActiveView is not { } view) return;
         var blocks = GetConflicts(view).Hunks;
-        if (view.ConflictIndex >= blocks.Count)
-        {
-            return;
-        }
+        int index = view.ConflictIndex;
+        if (index >= blocks.Count) return;
 
-        var block = blocks[view.ConflictIndex];
+        var block = blocks[index];
         string original = view.Editor.Text;
-        string replacement = choose(block);
+        string[] choices = [block.Current, block.Incoming, block.Current + block.Incoming];
+        var picker = new ComboBox
+        {
+            Header = "Section to keep",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            ItemsSource = new[] { "Top", "Bottom", "Both (top then bottom)" },
+            SelectedIndex = choice,
+        };
+        var result = new TextBlock
+        {
+            FontFamily = view.Editor.FontFamily,
+            FontSize = view.Editor.FontSize,
+            TextWrapping = TextWrapping.Wrap,
+            IsTextSelectionEnabled = true,
+        };
+        void UpdateResult()
+        {
+            if (picker.SelectedIndex < 0) return;
+            string text = choices[picker.SelectedIndex];
+            result.Text = text.Length == 0 ? "(Empty section)" : text;
+        }
+        picker.SelectionChanged += (_, _) => UpdateResult();
+        UpdateResult();
+
+        var body = new StackPanel { Spacing = 8 };
+        body.Children.Add(picker);
+        body.Children.Add(new ScrollViewer
+        {
+            Content = result,
+            MaxHeight = 260,
+            Padding = new Thickness(8),
+            HorizontalScrollMode = ScrollMode.Disabled,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        });
+        body.Children.Add(new TextBlock
+        {
+            Text = "Apply changes the editor. Save and stage when you’re ready to write the file.",
+            TextWrapping = TextWrapping.Wrap, FontSize = 12,
+        });
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Root.XamlRoot,
+            Title = $"Preview conflict {index + 1} of {blocks.Count}",
+            Content = body,
+            PrimaryButtonText = "Apply to editor",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+        };
+
+        conflictPreviewOpen = true;
+        try
+        {
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary || ActiveView != view || busy ||
+                Browser.IsTransferring || view.ConflictIndex != index || view.Editor.Text != original ||
+                picker.SelectedIndex < 0) return;
+            ApplyConflict(view, block, original, choices[picker.SelectedIndex]);
+        }
+        finally
+        {
+            conflictPreviewOpen = false;
+        }
+    }
+
+    private void ApplyConflict(BufferView view, MergeConflictHunk block, string original, string replacement)
+    {
         view.Editor.Select(block.Start, block.Length);
         if (StringComparer.Ordinal.Equals(view.Editor.SelectedText, original.Substring(block.Start, block.Length)))
         {

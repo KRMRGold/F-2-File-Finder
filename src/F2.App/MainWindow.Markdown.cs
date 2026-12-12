@@ -10,6 +10,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
+using MarkdownBlock = Markdig.Syntax.Block;
 
 namespace F2.App;
 
@@ -23,8 +24,15 @@ public sealed partial class MainWindow
     private readonly DispatcherQueueTimer markdownTimer;
     private double markdownEditorWidth = 660;
     private MarkdownSnapshot? requestedMarkdown;
-    private TextDocument? previewedDocument;
+    private MarkdownSnapshot? renderedMarkdown;
     private bool markdownClosed;
+    private bool markdownPreviewEnabled = true;
+
+    private void ToggleMarkdownPreview(object sender, RoutedEventArgs args)
+    {
+        markdownPreviewEnabled = MarkdownPreviewButton.IsChecked == true;
+        UpdateEditorLayout();
+    }
 
     private static bool IsMarkdownDocument(TextDocument? document)
     {
@@ -38,22 +46,42 @@ public sealed partial class MainWindow
         if (markdownTimer is null || markdownClosed) return;
         if (MarkdownPane.Visibility != Visibility.Visible || workspace.Active is not { } document)
         {
-            markdownTimer.Stop();
-            requestedMarkdown = null;
+            CancelMarkdownPreview();
             return;
         }
 
         var snapshot = new MarkdownSnapshot(document, document.Text);
         if (snapshot == requestedMarkdown) return;
-        if (previewedDocument != document)
+        if (snapshot == renderedMarkdown)
         {
-            MarkdownContent.Children.Clear();
+            CancelMarkdownPreview();
+            return;
+        }
+        if (renderedMarkdown?.Document != document)
+        {
+            renderedMarkdown = null;
+            MarkdownRows.ItemsSource = null;
             MarkdownNotice.Text = "Rendering preview…";
         }
 
         requestedMarkdown = snapshot;
         markdownTimer.Stop();
         markdownTimer.Start();
+    }
+
+    private void CancelMarkdownPreview()
+    {
+        if (requestedMarkdown is null) return;
+        requestedMarkdown = null;
+        markdownTimer.Stop();
+    }
+
+    private void ReleaseMarkdownPreview(TextDocument document)
+    {
+        if (requestedMarkdown?.Document == document) CancelMarkdownPreview();
+        if (renderedMarkdown?.Document != document) return;
+        renderedMarkdown = null;
+        MarkdownRows.ItemsSource = null;
     }
 
     private async void RenderMarkdownPreview(DispatcherQueueTimer sender, object args)
@@ -63,23 +91,27 @@ public sealed partial class MainWindow
         string text = limited ? snapshot.Text[..MarkdownPreviewLimit] : snapshot.Text;
         try
         {
-            MarkdownDocument parsed = await Task.Run(() => Markdown.Parse(text, PreviewPipeline));
-            if (snapshot != requestedMarkdown || markdownClosed) return;
+            MarkdownPreviewRow[] rows = await Task.Run(() =>
+            {
+                var items = GetMarkdownRows(Markdown.Parse(text, PreviewPipeline));
+                return (limited ? items.Append(new MarkdownPreviewRow(null)) : items).ToArray();
+            });
+            if (!ReferenceEquals(requestedMarkdown, snapshot)) return;
 
-            if (previewedDocument != snapshot.Document)
+            if (renderedMarkdown?.Document != snapshot.Document)
             {
                 MarkdownScroll.ChangeView(null, 0, null, disableAnimation: true);
             }
-            previewedDocument = snapshot.Document;
-            MarkdownContent.Children.Clear();
+            MarkdownRows.ItemsSource = rows;
             MarkdownNotice.Text = "";
-            RenderMarkdownBlocks(parsed, MarkdownContent);
-            if (limited) MarkdownContent.Children.Add(MarkdownText("Preview limited to the first 96,000 characters."));
+            renderedMarkdown = snapshot;
+            requestedMarkdown = null;
         }
         catch (Exception error)
         {
-            if (snapshot != requestedMarkdown || markdownClosed) return;
-            MarkdownContent.Children.Clear();
+            if (!ReferenceEquals(requestedMarkdown, snapshot)) return;
+            requestedMarkdown = renderedMarkdown = null;
+            MarkdownRows.ItemsSource = null;
             MarkdownNotice.Text = $"Preview unavailable. {error.Message}";
         }
     }
@@ -87,94 +119,131 @@ public sealed partial class MainWindow
     private void StopMarkdownPreview()
     {
         markdownClosed = true;
-        markdownTimer.Stop();
+        CancelMarkdownPreview();
     }
 
-    private void RenderMarkdownBlocks(ContainerBlock blocks, Panel target)
+    private static IEnumerable<MarkdownPreviewRow> GetMarkdownRows(ContainerBlock blocks)
     {
-        foreach (Markdig.Syntax.Block block in blocks)
+        foreach (MarkdownBlock block in blocks)
         {
             switch (block)
             {
-                case HeadingBlock heading:
-                    var title = MarkdownText();
-                    title.FontSize = Math.Max(15, 26 - 3 * heading.Level);
-                    title.FontWeight = FontWeights.SemiBold;
-                    if (heading.Inline is { } headingText) AppendMarkdownInlines(headingText, title.Inlines);
-                    target.Children.Add(title);
-                    break;
                 case ListBlock list:
                     int start = int.TryParse(list.OrderedStart, out int ordinal) ? ordinal : 1;
                     foreach (ListItemBlock item in list.OfType<ListItemBlock>())
                     {
-                        var row = new Grid { ColumnSpacing = 7 };
-                        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                        row.ColumnDefinitions.Add(new ColumnDefinition());
-                        row.Children.Add(MarkdownText(list.IsOrdered ? $"{start++}." : "•"));
-                        var contents = new StackPanel { Spacing = 4 };
-                        Grid.SetColumn(contents, 1);
-                        row.Children.Add(contents);
-                        RenderMarkdownBlocks(item, contents);
-                        target.Children.Add(row);
+                        yield return new(item, ListLabel: list.IsOrdered ? $"{start++}." : "•");
                     }
                     break;
                 case Table table:
-                    RenderMarkdownTable(table, target);
+                    bool first = true;
+                    foreach (TableRow row in table.OfType<TableRow>())
+                    {
+                        yield return new(row, TableColumns: table.ColumnDefinitions.Count, ContinuesTable: !first);
+                        first = false;
+                    }
                     break;
-                case QuoteBlock quote:
-                    var quotation = new StackPanel { Spacing = 5, Margin = new Thickness(8, 0, 0, 0) };
-                    RenderMarkdownBlocks(quote, quotation);
-                    target.Children.Add(MarkdownCallout(quotation, railOnly: true));
-                    break;
-                case CodeBlock code:
-                    var codeText = MarkdownText(code.Lines.ToString());
-                    codeText.FontFamily = markdownCodeFont;
-                    target.Children.Add(MarkdownCallout(codeText));
-                    break;
-                case ThematicBreakBlock:
-                    var line = MarkdownCallout(new Grid());
-                    line.Height = 1;
-                    line.Padding = new Thickness(0);
-                    target.Children.Add(line);
-                    break;
-                case ParagraphBlock { Inline: { } inlines }:
-                    var paragraph = MarkdownText();
-                    AppendMarkdownInlines(inlines, paragraph.Inlines);
-                    target.Children.Add(paragraph);
+                case HeadingBlock or QuoteBlock or CodeBlock or ThematicBreakBlock or ParagraphBlock { Inline: not null }:
+                    yield return new(block);
                     break;
             }
         }
     }
 
-    private void RenderMarkdownTable(Table table, Panel target)
+    private void PrepareMarkdownRow(ItemsRepeater sender, ItemsRepeaterElementPreparedEventArgs args)
+    {
+        if (args.Element is Border container && sender.ItemsSourceView.GetAt(args.Index) is MarkdownPreviewRow row)
+        {
+            container.Margin = new Thickness(0, args.Index == 0 || row.ContinuesTable ? 0 : 7, 0, 0);
+            container.Child = CreateMarkdownRow(row);
+        }
+    }
+
+    private void ClearMarkdownRow(ItemsRepeater sender, ItemsRepeaterElementClearingEventArgs args)
+    {
+        if (args.Element is Border container) container.Child = null;
+    }
+
+    private StackPanel CreateMarkdownGroup(ContainerBlock blocks, double spacing)
+    {
+        var group = new StackPanel();
+        foreach (MarkdownPreviewRow row in GetMarkdownRows(blocks))
+        {
+            FrameworkElement element = CreateMarkdownRow(row);
+            if (group.Children.Count > 0 && !row.ContinuesTable)
+            {
+                element.Margin = new Thickness(0, spacing, 0, 0);
+            }
+            group.Children.Add(element);
+        }
+        return group;
+    }
+
+    private FrameworkElement CreateMarkdownRow(MarkdownPreviewRow row)
+    {
+        switch (row.Block)
+        {
+            case HeadingBlock heading:
+                var title = MarkdownText();
+                title.FontSize = Math.Max(15, 26 - 3 * heading.Level);
+                title.FontWeight = FontWeights.SemiBold;
+                if (heading.Inline is { } headingText) AppendMarkdownInlines(headingText, title.Inlines);
+                return title;
+            case ListItemBlock item:
+                var listItem = new Grid { ColumnSpacing = 7 };
+                listItem.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                listItem.ColumnDefinitions.Add(new ColumnDefinition());
+                listItem.Children.Add(MarkdownText(row.ListLabel!));
+                var contents = CreateMarkdownGroup(item, 4);
+                Grid.SetColumn(contents, 1);
+                listItem.Children.Add(contents);
+                return listItem;
+            case TableRow tableRow:
+                return CreateMarkdownTableRow(tableRow, row.TableColumns);
+            case QuoteBlock quote:
+                var quotation = CreateMarkdownGroup(quote, 5);
+                quotation.Margin = new Thickness(8, 0, 0, 0);
+                return MarkdownCallout(quotation, railOnly: true);
+            case CodeBlock code:
+                var codeText = MarkdownText(code.Lines.ToString());
+                codeText.FontFamily = markdownCodeFont;
+                return MarkdownCallout(codeText);
+            case ThematicBreakBlock:
+                var line = MarkdownCallout(new Grid());
+                line.Height = 1;
+                line.Padding = new Thickness(0);
+                return line;
+            case ParagraphBlock { Inline: { } inlines }:
+                var paragraph = MarkdownText();
+                AppendMarkdownInlines(inlines, paragraph.Inlines);
+                return paragraph;
+            default:
+                return MarkdownText("Preview limited to the first 96,000 characters.");
+        }
+    }
+
+    private Grid CreateMarkdownTableRow(TableRow row, int columns)
     {
         var grid = new Grid();
-        for (int column = 0; column < table.ColumnDefinitions.Count; column++)
+        for (int column = 0; column < columns; column++)
         {
             grid.ColumnDefinitions.Add(new ColumnDefinition());
         }
 
-        foreach (TableRow row in table.OfType<TableRow>())
+        int index = 0;
+        foreach (TableCell cell in row.OfType<TableCell>())
         {
-            int rowIndex = grid.RowDefinitions.Count;
-            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            int column = 0;
-            foreach (TableCell cell in row.OfType<TableCell>())
+            if (index >= columns) break;
+            var blocks = CreateMarkdownGroup(cell, 4);
+            if (row.IsHeader)
             {
-                if (column >= grid.ColumnDefinitions.Count) break;
-                var blocks = new StackPanel { Spacing = 4 };
-                RenderMarkdownBlocks(cell, blocks);
-                if (row.IsHeader)
-                {
-                    foreach (var label in blocks.Children.OfType<TextBlock>()) label.FontWeight = FontWeights.SemiBold;
-                }
-                Border frame = MarkdownCallout(blocks);
-                Grid.SetRow(frame, rowIndex);
-                Grid.SetColumn(frame, column++);
-                grid.Children.Add(frame);
+                foreach (var label in blocks.Children.OfType<TextBlock>()) label.FontWeight = FontWeights.SemiBold;
             }
+            Border frame = MarkdownCallout(blocks);
+            Grid.SetColumn(frame, index++);
+            grid.Children.Add(frame);
         }
-        target.Children.Add(grid);
+        return grid;
     }
 
     private Border MarkdownCallout(UIElement content, bool railOnly = false) => new()
@@ -236,5 +305,7 @@ public sealed partial class MainWindow
         }
     }
 
+    private sealed record MarkdownPreviewRow(MarkdownBlock? Block, string? ListLabel = null, int TableColumns = 0,
+        bool ContinuesTable = false);
     private sealed record MarkdownSnapshot(TextDocument Document, string Text);
 }

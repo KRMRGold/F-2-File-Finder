@@ -4,7 +4,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:F2.App"
     Title="F-2">
-    <Grid x:Name="Root" Padding="12,9,12,12" RowSpacing="5" KeyboardAcceleratorPlacementMode="Hidden"
+    <Grid x:Name="Root" Padding="6" KeyboardAcceleratorPlacementMode="Hidden"
           Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -16,8 +16,7 @@
             <ColumnDefinition x:Name="EditorColumn" Width="0" />
         </Grid.ColumnDefinitions>
 
-        <Button x:Name="ShowEditorButton" Visibility="Collapsed" Content="Show editor" Click="ShowEditor"
-                HorizontalAlignment="Right" />
+        <Grid x:Name="ToolbarHost" Grid.ColumnSpan="3" />
         <local:BrowserPane x:Name="Browser" Grid.Row="1" />
 
         <Thumb x:Name="EditorSplitter" Grid.Row="1" Grid.Column="1" Width="7" Visibility="Collapsed"
@@ -32,28 +31,34 @@
             </Thumb.Template>
         </Thumb>
 
-        <Border x:Name="EditorPanel" Grid.RowSpan="2" Grid.Column="2" Visibility="Collapsed" CornerRadius="8"
+        <Border x:Name="EditorPanel" Grid.Row="1" Grid.Column="2" Visibility="Collapsed" CornerRadius="8"
                 BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                 Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
-            <Grid Padding="9" RowSpacing="8">
+            <Grid Padding="6">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                     <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
-                <Grid ColumnSpacing="6">
+                <Grid ColumnSpacing="4" Margin="0,0,0,4">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <Button x:Name="SaveButton" Content="Save" Click="SaveClicked" IsEnabled="False" />
+                    <Button x:Name="SaveButton" Content="Save" Click="SaveClicked" IsEnabled="False"
+                            Padding="7,2" FontSize="12" />
                     <TextBlock x:Name="DocumentPath" Grid.Column="1" VerticalAlignment="Center"
                                TextTrimming="CharacterEllipsis" />
-                    <Button Grid.Column="2" Content="Hide" Click="HideEditor" AutomationProperties.Name="Hide editor" />
+                    <ToggleButton x:Name="MarkdownPreviewButton" Grid.Column="2" Content="Markdown preview"
+                                  Click="ToggleMarkdownPreview" Visibility="Collapsed" Padding="7,2" FontSize="12"
+                                  ToolTipService.ToolTip="Show or hide the rendered Markdown preview" />
+                    <Button Grid.Column="3" Content="Hide" Click="HideEditor" Padding="7,2" FontSize="12"
+                            AutomationProperties.Name="Hide editor" />
                 </Grid>
-                <Border x:Name="ConflictPanel" Grid.Row="1" Visibility="Collapsed" Padding="7"
+                <Border x:Name="ConflictPanel" Grid.Row="1" Visibility="Collapsed" Padding="7" Margin="0,0,0,4"
                         CornerRadius="5" Background="{ThemeResource ControlFillColorSecondaryBrush}">
                     <StackPanel Spacing="5">
                         <TextBlock x:Name="ConflictSummary" FontSize="12" TextWrapping="Wrap"
@@ -74,12 +79,12 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <Button x:Name="KeepCurrentButton" Content="Keep first" Click="KeepCurrent" HorizontalAlignment="Stretch"
-                                    Padding="4,2" FontSize="12" ToolTipService.ToolTip="Keep the first (top) side of this conflict" />
-                            <Button x:Name="KeepIncomingButton" Grid.Column="1" Content="Keep second" Click="KeepIncoming" HorizontalAlignment="Stretch"
-                                    Padding="4,2" FontSize="12" ToolTipService.ToolTip="Keep the second (bottom) side of this conflict" />
-                            <Button x:Name="KeepBothButton" Grid.Column="2" Content="Keep both" Click="KeepBoth" HorizontalAlignment="Stretch"
-                                    Padding="4,2" FontSize="12" />
+                            <Button x:Name="KeepCurrentButton" Content="Keep top" Click="PreviewKeepTop" HorizontalAlignment="Stretch"
+                                    Padding="4,2" FontSize="12" ToolTipService.ToolTip="Preview the top section before applying" />
+                            <Button x:Name="KeepIncomingButton" Grid.Column="1" Content="Keep bottom" Click="PreviewKeepBottom" HorizontalAlignment="Stretch"
+                                    Padding="4,2" FontSize="12" ToolTipService.ToolTip="Preview the bottom section before applying" />
+                            <Button x:Name="KeepBothButton" Grid.Column="2" Content="Keep both" Click="PreviewKeepBoth" HorizontalAlignment="Stretch"
+                                    Padding="4,2" FontSize="12" ToolTipService.ToolTip="Preview both sections in top-to-bottom order" />
                         </Grid>
                     </StackPanel>
                 </Border>
@@ -96,24 +101,35 @@
                                          Color="{ThemeResource SystemAccentColor}" Opacity="0.32" />
                     </TabView.Resources>
                     </TabView>
-                    <Border x:Name="MarkdownPane" Grid.Column="1" Margin="8,0,0,0" Visibility="Collapsed"
+                    <Border x:Name="MarkdownPane" Grid.Column="1" Margin="4,0,0,0" Visibility="Collapsed"
                             BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" CornerRadius="6">
                         <Grid>
-                            <ScrollViewer x:Name="MarkdownScroll" Padding="12,10"
-                                          HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
+                            <ScrollViewer x:Name="MarkdownScroll" Padding="10"
+                                          HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled"
+                                          VerticalScrollMode="Enabled" VerticalScrollBarVisibility="Auto"
                                           AutomationProperties.Name="Rendered Markdown">
-                                <StackPanel x:Name="MarkdownContent" Spacing="7" />
+                                <ItemsRepeater x:Name="MarkdownRows" ElementPrepared="PrepareMarkdownRow"
+                                               ElementClearing="ClearMarkdownRow">
+                                    <ItemsRepeater.ItemTemplate>
+                                        <DataTemplate><Border /></DataTemplate>
+                                    </ItemsRepeater.ItemTemplate>
+                                    <ItemsRepeater.Layout>
+                                        <StackLayout Orientation="Vertical" />
+                                    </ItemsRepeater.Layout>
+                                </ItemsRepeater>
                             </ScrollViewer>
-                            <TextBlock x:Name="MarkdownNotice" Margin="12" TextWrapping="Wrap" FontSize="12" />
+                            <TextBlock x:Name="MarkdownNotice" Margin="10" TextWrapping="Wrap" FontSize="12"
+                                       IsHitTestVisible="False" />
                         </Grid>
                     </Border>
                 </Grid>
-                <TextBlock x:Name="EditorStatus" Grid.Row="3" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
+                <TextBlock x:Name="EditorStatus" Grid.Row="3" Visibility="Collapsed" Margin="0,4,0,0"
+                           TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" />
             </Grid>
         </Border>
 
-        <Border x:Name="DiffPanel" Grid.RowSpan="2" Grid.Column="2" Visibility="Collapsed" CornerRadius="8"
+        <Border x:Name="DiffPanel" Grid.Row="1" Grid.Column="2" Visibility="Collapsed" CornerRadius="8"
                 BorderThickness="1" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
                 Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
             <Grid Padding="9" RowSpacing="8">

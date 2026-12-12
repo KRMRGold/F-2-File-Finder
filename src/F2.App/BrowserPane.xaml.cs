@@ -23,6 +23,19 @@ public sealed partial class BrowserPane : UserControl
 
     public WindowId OwnerId { get; set; }
     public event Action<string>? OpenDocument;
+    internal event Action? ShowEditorRequested;
+
+    internal void PlaceToolbar(Panel host)
+    {
+        BrowserLayout.Children.Remove(BrowserToolbar);
+        host.Children.Add(BrowserToolbar);
+        BrowserToolbar.AddHandler(KeyDownEvent, new KeyEventHandler(FileKeyDown), handledEventsToo: true);
+    }
+
+    internal void SetShowEditorVisible(bool visible) =>
+        ShowEditorButton.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+
+    private void ShowEditorClicked(object sender, RoutedEventArgs args) => ShowEditorRequested?.Invoke();
 
     public BrowserPane()
     {
@@ -425,11 +438,9 @@ public sealed partial class BrowserPane : UserControl
 
             WatchFolders(needed);
             UpdateImagePreview(active);
-            FolderListing? displayed = active is null ? null : listings[active.Path];
             bool openingSlowly = navigationRequests.Any(request => listings[request.Path].ShowLoading);
-            Status.Text = notice ?? (openingSlowly ? "Opening folder…" : ClipboardHint) ??
-                (displayed is null || displayed.IsLoading ? ""
-                    : $"{displayed.Entries.Count:N0} {(displayed.Entries.Count == 1 ? "item" : "items")} in {FolderName(active!.Path)}");
+            Status.Text = notice ?? (openingSlowly ? "Opening folder…" : ClipboardHint) ?? "";
+            Status.Visibility = Status.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         }
         finally
         {
