@@ -155,6 +155,7 @@ These are not commitments for the first implementation:
 
 - Vertical Miller Columns and more advanced responsive layouts.
 - Tabs or saved browsing sessions.
+- **Batch Git pull and push.** In the repository overview, let the user select individual repositories or all repositories in scope, then pull or push eligible repositories together alongside the existing Check remotes action. Show the selected repositories and intended operation in one confirmation. Reuse the existing repository trust and sync checks, including clean fast-forward-only pulls and normal non-force pushes of reviewed commits to their tracked branches. Skip repositories requiring manual review or conflict resolution; continue with other eligible repositories and show per-repository success, skip, or failure results. Keep the interface responsive and refresh affected repository statuses after the batch.
 - **Recycle Bin icon.** Replace the current icon with a recognizable recycle-bin or recycling symbol while keeping its existing size and layout footprint.
 - **Subtle column resizing.** Hide the gray divider at rest. Make a small area in the gap between columns draggable, with a resize cursor on hover. Give the last column a similar grab area at its outer right edge.
 - **Select the address on click.** On the first click into the address bar, highlight the full active folder path so it is ready to copy or replace. Allow normal cursor placement on subsequent clicks.
