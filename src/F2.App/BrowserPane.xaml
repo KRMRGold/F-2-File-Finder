@@ -367,6 +367,7 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
                 <Grid ColumnSpacing="6">
                     <Grid.ColumnDefinitions>
@@ -391,13 +392,29 @@
                         </Button>
                     </StackPanel>
                 </Grid>
-                <ListView x:Name="GitOverviewList" Grid.Row="1" Height="145" SelectionMode="None"
+                <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="4">
+                    <Button x:Name="GitSelectShown" Content="Select shown" Click="ToggleGitOverviewSelection"
+                            Height="27" MinHeight="0" Padding="7,0" FontSize="12"
+                            ToolTipService.ToolTip="Select every repository shown by the current filter" />
+                    <Button x:Name="GitBatchPull" Content="Pull selected" Click="PullGitSelection"
+                            Height="27" MinHeight="0" Padding="7,0" FontSize="12" IsEnabled="False" />
+                    <Button x:Name="GitBatchPush" Content="Push selected" Click="PushGitSelection"
+                            Height="27" MinHeight="0" Padding="7,0" FontSize="12" IsEnabled="False" />
+                    <Button x:Name="GitHiddenButton" Content="Hidden" Click="ShowHiddenGitRepositories"
+                            Height="27" MinHeight="0" Padding="7,0" FontSize="12" IsEnabled="False"
+                            ToolTipService.ToolTip="Show a hidden repository again" />
+                    <TextBlock x:Name="GitSelectionCount" FontSize="11" VerticalAlignment="Center" Margin="4,0,0,0"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+                <ListView x:Name="GitOverviewList" Grid.Row="2" Height="145" SelectionMode="Multiple"
+                          SelectionChanged="GitOverviewSelectionChanged"
                           ItemContainerStyle="{StaticResource BrowserItemStyle}" AutomationProperties.Name="Git repositories">
                     <ListView.ItemTemplate>
                         <DataTemplate>
                             <Grid ColumnSpacing="8" Padding="3,4" ToolTipService.ToolTip="{Binding Tooltip}">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
@@ -411,13 +428,16 @@
                                         Padding="7,2" FontSize="11" VerticalAlignment="Center" />
                                 <Button Grid.Column="2" Content="{Binding SyncLabel}" Visibility="{Binding SyncVisibility}"
                                         Click="SyncGitOverviewRow" Padding="7,2" FontSize="11" VerticalAlignment="Center" />
+                                <Button Grid.Column="3" Content="Hide" Click="HideGitRepository"
+                                        Padding="7,2" FontSize="11" VerticalAlignment="Center"
+                                        AutomationProperties.Name="Hide repository" ToolTipService.ToolTip="Hide from repository overview" />
                             </Grid>
                         </DataTemplate>
                     </ListView.ItemTemplate>
                 </ListView>
-                <TextBlock x:Name="GitOverviewEmpty" Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center"
+                <TextBlock x:Name="GitOverviewEmpty" Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Center"
                            IsHitTestVisible="False" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                <TextBlock x:Name="GitOverviewNote" Grid.Row="2" FontSize="11" MaxLines="2" TextWrapping="Wrap"
+                <TextBlock x:Name="GitOverviewNote" Grid.Row="3" FontSize="11" MaxLines="2" TextWrapping="Wrap"
                            TextTrimming="CharacterEllipsis" AutomationProperties.LiveSetting="Polite" />
             </Grid>
             </Grid>

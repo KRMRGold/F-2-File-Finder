@@ -340,8 +340,12 @@ try
             throw new IOException("Expected the incoming Git fixture.");
         GitStatus local = await outgoing.StatusAsync();
         Check(local is { Ahead: 1, Behind: 0, Files.Count: 0 }, "An unpushed local commit shows as outgoing");
-        await outgoing.PushAsync(local);
-        Check(await outgoing.StatusAsync() is { Ahead: 0, Behind: 0 }, "Push clears the outgoing count");
+        Check(await outgoing.SyncReviewedAsync(local with { Head = "stale" }, GitSyncDirection.Push) is not null &&
+              await outgoing.StatusAsync() is { Ahead: 1, Behind: 0 }, "A stale review cannot push another commit");
+        Check(await outgoing.SyncReviewedAsync(local, GitSyncDirection.Push) is null &&
+              await outgoing.StatusAsync() is { Ahead: 0, Behind: 0 }, "Reviewed push clears the outgoing count");
+        Check((await outgoing.StatusAsync()).SyncSkipReason(GitSyncDirection.Push) is not null,
+            "A branch with no outgoing commits is skipped");
         GitStatus cached = await incoming.StatusAsync();
         Check(cached is { Ahead: 0, Behind: 0 }, "Status uses existing tracking refs before an explicit fetch");
         await incoming.FetchAsync(cached.Branch);
@@ -349,10 +353,17 @@ try
         Check(fetched is { Ahead: 0, Behind: 1, Files.Count: 0 } && fetched.Head == cached.Head &&
               !File.Exists(Path.Combine(incoming.Root, "update.txt")),
             "Fetch reveals incoming commits without changing working files or the current commit");
-        await incoming.PullAsync(fetched);
-        Check(await incoming.StatusAsync() is { Ahead: 0, Behind: 0, Files.Count: 0 } &&
+        string dirty = Path.Combine(incoming.Root, "dirty.txt");
+        await File.WriteAllTextAsync(dirty, "unsaved work in a disposable repository");
+        Check(await incoming.SyncReviewedAsync(fetched, GitSyncDirection.Pull) is not null && File.Exists(dirty) &&
+              !File.Exists(Path.Combine(incoming.Root, "update.txt")), "A reviewed pull skips a newly dirty working tree");
+        File.Delete(dirty);
+        Check(await incoming.SyncReviewedAsync(fetched, GitSyncDirection.Pull) is null &&
+              await incoming.StatusAsync() is { Ahead: 0, Behind: 0, Files.Count: 0 } &&
               File.Exists(Path.Combine(incoming.Root, "update.txt")),
-            "Pull applies the incoming commit and clears the incoming count");
+            "Reviewed pull fast-forwards and clears the incoming count");
+        Check(await incoming.SyncReviewedAsync(await incoming.StatusAsync(), GitSyncDirection.Pull) is null,
+            "Batch pull can check a clean branch with no known incoming commits");
     }
 
     if (args is ["--diff", var diffFixture])

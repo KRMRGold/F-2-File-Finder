@@ -17,7 +17,27 @@ public sealed record GitStatus(string Branch, string? Upstream, int Ahead, int B
 {
     public bool Detached => Branch == "(detached)";
     public bool HasHead => Head is not null;
+
+    public string? SyncSkipReason(GitSyncDirection direction)
+    {
+        if (IsMerging || IsRebasing || Files.Any(file => file.Conflict))
+            return "Finish the current merge, rebase, or conflict resolution first.";
+        if (Detached || Upstream is null || !HasHead)
+            return "The branch needs a tracked remote and a commit.";
+        if (Ahead > 0 && Behind > 0)
+            return "The branch has diverged. Review it before syncing.";
+
+        if (direction == GitSyncDirection.Pull)
+        {
+            if (Files.Count > 0) return "The working tree has local changes.";
+            return Ahead > 0 ? "The branch has outgoing commits." : null;
+        }
+        if (Behind > 0) return "The branch has incoming commits.";
+        return Ahead == 0 ? "There are no outgoing commits." : null;
+    }
 }
+
+public enum GitSyncDirection { Pull, Push }
 
 public enum GitDiffView { Changes, Staged, Outgoing, Incoming }
 
@@ -328,6 +348,28 @@ public sealed class GitRepository
     {
         var target = await ReadUpstreamAsync(branch, cancellationToken).ConfigureAwait(false);
         await InvokeAsync(["fetch", "--no-tags", "--no-recurse-submodules", "--", target.Remote], cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<string?> SyncReviewedAsync(GitStatus reviewed, GitSyncDirection direction)
+    {
+        if (reviewed.SyncSkipReason(direction) is { } reviewedReason) return reviewedReason;
+        GitStatus latest = await StatusAsync().ConfigureAwait(false);
+        if (latest.SyncSkipReason(direction) is { } reason) return reason;
+        if (latest.Branch != reviewed.Branch || latest.Head != reviewed.Head || latest.Upstream != reviewed.Upstream ||
+            latest.UpstreamTip != reviewed.UpstreamTip || latest.Ahead != reviewed.Ahead || latest.Behind != reviewed.Behind)
+        {
+            return "The branch changed since review. Refresh and try again.";
+        }
+
+        if (direction == GitSyncDirection.Pull)
+        {
+            await PullAsync(latest).ConfigureAwait(false);
+        }
+        else
+        {
+            await PushAsync(latest).ConfigureAwait(false);
+        }
+        return null;
     }
 
     public async Task PullAsync(GitStatus status)

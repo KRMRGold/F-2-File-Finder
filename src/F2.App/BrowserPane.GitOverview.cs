@@ -19,7 +19,7 @@ public sealed partial class BrowserPane
     private string overviewNote = "";
 
     private bool CanUseOverview => !stopped && gitOverviewMode && GitPanel.Visibility == Visibility.Visible &&
-        overviewRead is null && !gitWriting && !IsTransferring;
+        overviewRead is null && !gitWriting && !IsTransferring && !hiddenOverviewChanging;
 
     private void ShowRepositoryOverview()
     {
@@ -28,6 +28,7 @@ public sealed partial class BrowserPane
         DismissGitPreview();
         GitDetails.Visibility = Visibility.Collapsed;
         GitOverview.Visibility = Visibility.Visible;
+        LoadHiddenGitRepositories();
         RenderGitOverview();
         if (!overviewLoaded)
         {
@@ -99,11 +100,13 @@ public sealed partial class BrowserPane
         overviewRead = read;
         string[] openFolders = navigation.Columns.Select(column => column.Path).Concat(LoadPins()).ToArray();
         string[] knownRoots = overviewRows.Keys.ToArray();
+        IReadOnlySet<string> hiddenRoots = hiddenOverviewRoots;
         UpdateGitOverviewButtons();
         GitOverviewNote.Text = checkRemotes ? "Checking tracked remotes…" : "Reading local repositories…";
         try
         {
-            var result = await Task.Run(() => ReadGitOverviewAsync(openFolders, knownRoots, checkRemotes, read.Token), read.Token);
+            var result = await Task.Run(
+                () => ReadGitOverviewAsync(openFolders, knownRoots, hiddenRoots, checkRemotes, read.Token), read.Token);
             if (stopped || read.IsCancellationRequested) return;
             overviewRows.Clear();
             foreach (GitRepositoryRow row in result.Rows)
@@ -135,7 +138,8 @@ public sealed partial class BrowserPane
     }
 
     private static async Task<(GitRepositoryRow[] Rows, int Fetched, bool Incomplete)> ReadGitOverviewAsync(
-        string[] openFolders, string[] knownRoots, bool checkRemotes, CancellationToken token)
+        string[] openFolders, string[] knownRoots, IReadOnlySet<string> hiddenRoots, bool checkRemotes,
+        CancellationToken token)
     {
         var roots = new HashSet<string>(RememberedRepositories(), LocalPaths.Comparer);
         var discovery = checkRemotes
@@ -173,7 +177,7 @@ public sealed partial class BrowserPane
                 {
                     var repository = await OpenEnabledGitAsync(root, token).ConfigureAwait(false);
                     status = await repository.StatusAsync(token).ConfigureAwait(false);
-                    if (checkRemotes && CanFetchOverview(status))
+                    if (checkRemotes && !hiddenRoots.Contains(root) && CanFetchOverview(status))
                     {
                         await repository.FetchAsync(status.Branch, token).ConfigureAwait(false);
                         fetched++;
@@ -199,16 +203,8 @@ public sealed partial class BrowserPane
 
     private static string? OverviewSyncAction(GitStatus status)
     {
-        if (!CanFetchOverview(status) || status.IsMerging || status.IsRebasing || status.Files.Any(file => file.Conflict))
-        {
-            return null;
-        }
-        return status switch
-        {
-            { Ahead: > 0, Behind: 0, HasHead: true } => "Push",
-            { Ahead: 0, Behind: > 0, Files.Count: 0 } => "Pull",
-            _ => null,
-        };
+        if (status.Behind > 0 && status.SyncSkipReason(GitSyncDirection.Pull) is null) return "Pull";
+        return status.SyncSkipReason(GitSyncDirection.Push) is null ? "Push" : null;
     }
 
     private static GitRepositoryRow MakeOverviewRow(string root, GitStatus? status, string? error = null)
@@ -253,20 +249,42 @@ public sealed partial class BrowserPane
     {
         string query = GitOverviewFilter.Text.Trim();
         GitRepositoryRow[] rows = overviewRows.Values
-            .Where(row => row.Root.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                          row.Summary.Contains(query, StringComparison.OrdinalIgnoreCase))
+            .Where(row => !hiddenOverviewRoots.Contains(row.Root) &&
+                (row.Root.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                 row.Summary.Contains(query, StringComparison.OrdinalIgnoreCase)))
             .OrderBy(row => row.Priority).ThenBy(row => row.Title, LocalPaths.Comparer)
             .ThenBy(row => row.Root, LocalPaths.Comparer).ToArray();
+        var selected = GitOverviewList.SelectedItems.OfType<GitRepositoryRow>()
+            .Select(row => row.Root).ToHashSet(LocalPaths.Comparer);
         GitOverviewList.ItemsSource = rows;
-        GitOverviewEmpty.Text = query.Length > 0 && rows.Length == 0 ? "No matching repositories" : "";
+        foreach (GitRepositoryRow row in rows.Where(row => selected.Contains(row.Root)))
+        {
+            GitOverviewList.SelectedItems.Add(row);
+        }
+        UpdateGitOverviewSelection();
+        GitOverviewEmpty.Text = "";
+        if (rows.Length == 0)
+        {
+            if (overviewRows.Count > 0 && overviewRows.Keys.All(hiddenOverviewRoots.Contains))
+            {
+                GitOverviewEmpty.Text = "All repositories are hidden";
+            }
+            else if (query.Length > 0)
+            {
+                GitOverviewEmpty.Text = "No matching repositories";
+            }
+        }
     }
 
     private void UpdateGitOverviewButtons()
     {
         GitScanButton.IsEnabled = GitOverviewRefresh.IsEnabled = CanUseOverview;
         GitOverviewClose.IsEnabled = !gitWriting && !IsTransferring;
-        GitCheckRemotes.IsEnabled = CanUseOverview &&
-            overviewRows.Values.Any(row => row.Status is { } status && CanFetchOverview(status));
+        GitCheckRemotes.IsEnabled = CanUseOverview && overviewRows.Values.Any(row =>
+            !hiddenOverviewRoots.Contains(row.Root) && row.Status is { } status && CanFetchOverview(status));
+        GitHiddenButton.IsEnabled = CanUseOverview && hiddenOverviewRoots.Count > 0;
+        GitHiddenButton.Content = hiddenOverviewRoots.Count > 0 ? $"Hidden ({hiddenOverviewRoots.Count:N0})" : "Hidden";
+        UpdateGitOverviewSelection();
     }
 
     private void ReviewGitOverviewRow(object sender, RoutedEventArgs args)
@@ -274,102 +292,6 @@ public sealed partial class BrowserPane
         if (CanUseOverview && sender is FrameworkElement { DataContext: GitRepositoryRow row })
         {
             SelectGitRepository(row.Root);
-        }
-    }
-
-    private async void SyncGitOverviewRow(object sender, RoutedEventArgs args)
-    {
-        if (!CanUseOverview || sender is not FrameworkElement
-            { DataContext: GitRepositoryRow { Status: { } reviewed, SyncLabel: { } action } row })
-        {
-            return;
-        }
-
-        bool pull = action == "Pull";
-        if (pull && HasUnsavedDocuments?.Invoke() == true)
-        {
-            GitOverviewNote.Text = "Save open edits before pulling.";
-            return;
-        }
-
-        string summary = pull
-            ? $"Fetch and fast-forward from {reviewed.Upstream}. {CommitCount(reviewed.Behind)} incoming at last fetch."
-            : $"Push {CommitCount(reviewed.Ahead)} to {reviewed.Upstream}.";
-        var dialog = new ContentDialog
-        {
-            XamlRoot = XamlRoot,
-            Title = $"{action} {row.Title}",
-            Content = new TextBlock { Text = $"{row.Root}\n{reviewed.Branch}\n\n{summary}", TextWrapping = TextWrapping.Wrap },
-            PrimaryButtonText = action,
-            CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Close,
-        };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary || !CanUseOverview ||
-            overviewRows.GetValueOrDefault(row.Root) != row || navigationRequests.Count > 0 ||
-            IsEditorBusy?.Invoke() == true || (pull && HasUnsavedDocuments?.Invoke() == true))
-        {
-            return;
-        }
-
-        gitWriting = IsTransferring = true;
-        UpdateGitOverviewButtons();
-        Render();
-        GitOverviewNote.Text = pull ? $"Pulling {row.Title}…" : $"Pushing {row.Title}…";
-        try
-        {
-            await Task.Run(async () =>
-            {
-                if (!IsGitEnabled(row.Root))
-                {
-                    throw new IOException("Open Review to enable Git again.");
-                }
-                var repository = await OpenEnabledGitAsync(row.Root).ConfigureAwait(false);
-                GitStatus latest = await repository.StatusAsync().ConfigureAwait(false);
-                if (OverviewSyncAction(latest) != action || latest.Branch != reviewed.Branch ||
-                    latest.Head != reviewed.Head || latest.Upstream != reviewed.Upstream ||
-                    latest.UpstreamTip != reviewed.UpstreamTip || latest.Ahead != reviewed.Ahead ||
-                    latest.Behind != reviewed.Behind)
-                {
-                    throw new IOException("The branch changed. Review the updated repository before syncing.");
-                }
-                if (pull)
-                {
-                    await repository.PullAsync(latest).ConfigureAwait(false);
-                }
-                else
-                {
-                    await repository.PushAsync(latest).ConfigureAwait(false);
-                }
-            });
-            if (pull && !stopped)
-            {
-                foreach (string path in listings.Keys.Where(path => ContainsPath(row.Root, path)).ToArray())
-                {
-                    InvalidateListing(path);
-                }
-            }
-            overviewNote = pull ? $"Pulled {row.Title}." : $"Pushed {row.Title}.";
-        }
-        catch (Exception error) when (IsFileError(error))
-        {
-            overviewNote = error.Message;
-        }
-        finally
-        {
-            if (!stopped)
-            {
-                var result = await Task.Run(() => ReadGitRepositoryAsync(row.Root, CancellationToken.None));
-                overviewRows[row.Root] = LocalPaths.Comparer.Equals(result.Root, row.Root)
-                    ? MakeOverviewRow(row.Root, result.Status, result.Error)
-                    : MakeOverviewRow(row.Root, null, "Repository unavailable");
-            }
-            gitWriting = IsTransferring = false;
-            if (!stopped)
-            {
-                UpdateGitPathBadges();
-                RenderGitOverview();
-                Render();
-            }
         }
     }
 
