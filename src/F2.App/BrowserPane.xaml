@@ -419,7 +419,8 @@
                                     <ColumnDefinition Width="Auto" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <StackPanel Spacing="1" VerticalAlignment="Center">
+                                <StackPanel Spacing="1" VerticalAlignment="Center" Background="Transparent"
+                                            DoubleTapped="OpenGitOverviewFolder">
                                     <TextBlock Text="{Binding Title}" FontSize="12" FontWeight="SemiBold"
                                                TextTrimming="CharacterEllipsis" />
                                     <TextBlock Text="{Binding Summary}" FontSize="11" TextTrimming="CharacterEllipsis"

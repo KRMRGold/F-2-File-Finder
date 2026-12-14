@@ -2,6 +2,7 @@ using System.Text.Json;
 using F2.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.Windows.Storage.Pickers;
 
 namespace F2.App;
@@ -285,6 +286,23 @@ public sealed partial class BrowserPane
         GitHiddenButton.IsEnabled = CanUseOverview && hiddenOverviewRoots.Count > 0;
         GitHiddenButton.Content = hiddenOverviewRoots.Count > 0 ? $"Hidden ({hiddenOverviewRoots.Count:N0})" : "Hidden";
         UpdateGitOverviewSelection();
+    }
+
+    private async void OpenGitOverviewFolder(object sender, DoubleTappedRoutedEventArgs args)
+    {
+        if (!CanUseOverview || sender is not FrameworkElement { DataContext: GitRepositoryRow row }) return;
+        args.Handled = true;
+        ColumnNavigation? existing = navigation.Columns.FirstOrDefault(column => LocalPaths.Comparer.Equals(column.Path, row.Root));
+        if (existing is null)
+        {
+            await OpenPathAsync(row.Root, navigation.Active, FolderOpenMode.Adjacent);
+            return;
+        }
+
+        SetActive(existing);
+        var pane = GetColumn(existing);
+        pane.Panel.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+        pane.Heading.Focus(FocusState.Programmatic);
     }
 
     private void ReviewGitOverviewRow(object sender, RoutedEventArgs args)
