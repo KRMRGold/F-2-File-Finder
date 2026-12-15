@@ -301,6 +301,8 @@ The first candidate is a focused navigation-and-editing prototype, not a complet
 
 The first prototype is scoped in §9.1. The following features are planned for subsequent milestones.
 
+- **Transient bottom status messages.** Automatically clear routine success and recoverable error text (such as “Could not find file”) after a short timeout. A new notification replaces the previous one and restarts the timeout. Leave no persistent message or reserved notification space when idle; keep actionable errors visible until resolved or dismissed. Verify that routine messages disappear, newer notifications are not cleared by older timers, and actionable errors remain accessible.
+
 - ZIP creation and extraction.
 - Previews, thumbnails, search, bookmarks, remote filesystems, cloud-provider integration, shell context menus, and custom file icons.
 - Vertical Miller layout, syntax highlighting, language servers, terminal integration, plugin systems, and broader workspace/session persistence.
