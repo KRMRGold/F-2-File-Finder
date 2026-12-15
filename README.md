@@ -305,6 +305,8 @@ The first prototype is scoped in §9.1. The following features are planned for s
 - Previews, thumbnails, search, bookmarks, remote filesystems, cloud-provider integration, shell context menus, and custom file icons.
 - Vertical Miller layout, syntax highlighting, language servers, terminal integration, plugin systems, and broader workspace/session persistence.
 
+- **Git repository list maintenance.** Recheck remembered repository paths when Git opens or the repository list refreshes. Mark missing or inaccessible repositories as unavailable and exclude them from batch actions. Extend the existing Hide and Forget controls with **Remove from list** for individual entries (including missing ones) and **Remove missing repositories** for confirmed missing entries. Preserve temporarily unavailable entries when a drive is disconnected or access is denied, and restore their availability when the path returns. Removal affects only F-2's saved repository registration/approval, never repository files, Git history, or pinned folders. Verify that deleted or moved repositories can be removed, temporary drive disconnections do not discard entries, and a replacement repository requires fresh approval.
+
 ### 9.3 Verification plan
 
 Build the smallest useful verification set after inspecting the scaffold and available test tooling:
