@@ -52,8 +52,7 @@ Each column combines an inline tree with an independent browsing location.
 - **Make hierarchy explorable.** Folders should be easy to expand, collapse, enter, and revisit.
 - **Independent browsing.** Each column holds its own path, history, and inline expansions.
 - **Preserve state across views.** A view may hide state it cannot display, but displaying a view must not silently erase that state.
-- **Separate presentation from layout.** Tree/column mode and horizontal/vertical arrangement are independent choices.
-- **Let the user choose the layout.** The hierarchy should work in horizontal and vertical arrangements rather than assuming one screen shape.
+- **Separate navigation from presentation.** Keep active folder, selection and column state independent of the layout so future arrangements can reuse the navigation model.
 - **Keep the interface direct.** File navigation should feel immediate; avoid unnecessary dialogs and layers.
 - **Use ordinary Windows files and folders.** F-2 should browse the user's existing filesystem rather than require a new project format or database.
 - **Build from documented behavior, not blind dependencies.** Study established interaction patterns, but implement the design deliberately. Do not download or execute unfamiliar projects simply to copy their behavior.
@@ -80,11 +79,13 @@ This combines expand-in-place navigation inspired by [GNU Emacs Dired](https://w
 
 Drag files or folders onto a folder row or into a destination column. The drop target highlights and the pointer label shows where the items will move or copy. Hold **Ctrl** while dragging to copy. Use **Ctrl+C**, **Ctrl+X**, and **Ctrl+V** to transfer local files and folders within F-2 or through the Windows clipboard. Right-click a folder to paste directly into it, or use **Paste** in a column’s empty space. Cut items appear dimmed until pasted or canceled with **Esc**. Open columns and editor tabs follow moved and renamed items.
 
+F-2 supports Windows drag-and-drop between applications. Drag selected files or folders by their names or icons out of F-2, or drop local files and folders from another app into F-2. Cross-app transfers copy rather than move the originals. Files can also be dragged from the media preview. External drag-and-drop works in everyday use according to the project owner; compatibility can vary by destination app.
+
 Moves use a same-drive Windows rename. If the destination already has a matching name, **Keep both** gives the incoming item an available name. A destination inside the source or an unavailable path stops the operation. If Windows blocks an item during a batch, F-2 reports how many moved and leaves the remaining items in their source folders.
 
 ## 4. Layout and Orientation
 
-The current layout places independent columns left to right. Within a column, the tree expands downward. The strip scrolls horizontally, and dividers resize individual columns. A future stacked layout can reuse the same navigation behavior.
+Independent columns sit left to right and trees expand downward. The strip scrolls horizontally, transparent drag handles resize columns, and the editor, Git panel and media preview can be resized separately. The app restores open folders, column order, active column and sort settings after a normal close. A future stacked layout can reuse the same navigation behavior.
 
 #### Vertical Miller behavior
 
@@ -99,22 +100,20 @@ Vertical columns need an explicit space-management policy because height is more
 
 The exact compacting and scrolling behavior should be validated with a prototype. The design does not require every ancestor listing to remain fully expanded on screen at all window sizes; it does require the ancestor chain to remain understandable and recoverable.
 
-The initial implementation should establish a reliable default layout before adding elaborate window management. Horizontal Miller Columns are the simplest initial column baseline; vertical mode can follow once the shared navigation model is proven.
+Horizontal columns are the implemented layout. Vertical Miller Columns remain a design direction, not a shipped feature.
 
 ## 5. Shared File-Browser Behavior and Performance
 
-The following capabilities are useful to the overall design, but should be introduced in a practical order:
+Current file-browser features include:
 
-- Clear current-folder and selected-item indication.
-- A readable path or breadcrumb for orientation and direct navigation.
-- Back and forward navigation.
-- Keyboard navigation and common file-selection behavior.
-- Move, copy, rename, and delete local files and folders. Windows handles deletion through the Recycle Bin. Existing items are protected from overwrites.
-- Select an image to preview it below the columns and see its dimensions.
-- Resizable panes and columns.
-- Sensible handling of long names, hidden files, inaccessible folders, and large directories.
+- Active-folder and selected-item indicators, a directly editable folder path, per-column Back/Forward and Up, and keyboard navigation.
+- Rename, create, copy, move, and delete local files and folders; restore deleted items from the Windows Recycle Bin and undo supported operations in the current session.
+- Search the active folder and its subfolders by name, pin favorite locations, and restore the previous column session.
+- Automatic updates to open and expanded folders and active search results when files change.
+- In-app previews for images, animated GIFs, audio, and video. Playback is paused until requested; media formats depend on Windows codecs.
+- An integrated text editor with Markdown preview and multiple document buffers, and a Git workspace (usage details in §11).
 
-Previewing a file should not require opening it in its associated application. Opening a file should remain a distinct, explicit action.
+Previewing an item must not execute it or open another application. Opening externally remains an explicit action. Long names, inaccessible folders, removed items, and large directories must be handled without losing valid browsing context.
 
 ### 5.1 Incremental Enumeration and Responsive Rendering
 
@@ -123,53 +122,36 @@ A large directory tree must not cause the interface to freeze or require F-2 to 
 Design requirements:
 
 - **On-demand enumeration:** read a folder's entries when that folder is first needed, not by recursively scanning every descendant in advance.
-- **Reparse-point policy:** make navigation through symbolic links, junctions, and other reparse points explicit. The user may intentionally navigate through a link, but F-2 must identify the resolved target where practical, detect cycles during any traversal, and avoid silently treating a link target as a child physically contained by the browsing root. The browsing root alone does not confine navigation. No recursive traversal is needed for the initial prototype.
+- **Reparse-point policy:** make navigation through symbolic links, junctions, and other reparse points explicit. The user may intentionally navigate through a link, but F-2 must identify the resolved target where practical, detect cycles during any traversal, and avoid silently treating a link target as a child physically contained by the browsing root. The browsing root alone does not confine navigation. Recursive name search and repository discovery skip directory links; opening a folder link intentionally resolves its target as a new browsing root.
 - **Lazy expansion:** expanding a folder requests that folder's contents. Deeper folders are not enumerated until they are themselves needed.
 - **Asynchronous work:** filesystem enumeration must not block the UI thread. Long-running requests should be cancellable when the user changes location or no longer needs the result.
 - **Incremental display:** show entries as they become available where practical, rather than waiting for an entire large listing before displaying anything.
-- **Virtualized rendering:** prefer a UI approach that can render large lists without creating a full UI element for every entry at once. Verify the actual virtualization behavior of each selected control; lazy data loading is not the same as UI virtualization. WinUI 3's built-in `TreeView` is not virtualized, so it is a prototype candidate rather than an assumed solution for very large trees. Measure it against representative directories and evaluate a virtualized custom tree if it fails the responsiveness requirement.
+- **Virtualized rendering:** the current columns use WinUI `ListView` controls with flattened inline-tree rows. Keep UI virtualization separate from lazy data loading; measure both against representative directories.
 - **Visible status:** show loading, partial results, and recoverable errors clearly. An inaccessible folder should not freeze or invalidate the rest of the browsing context.
 - **Stale-result protection:** if the user navigates away while enumeration is in progress, late results must not overwrite the newer location's contents.
 - **No arbitrary hidden truncation:** if a practical limit is required, make it visible and provide a clear way to continue or refine the listing.
 
-Virtualization is a preferred capability to evaluate in the UI toolkit, not a reason to impose an arbitrary result cap. The implementation should be measured with representative large directories before performance claims are made.
+Recorded checks include a 10,000-entry directory; comprehensive performance profiling across filesystems and display configurations remains open. Measure data loading and rendering independently before making performance claims. If a synchronous filesystem API is used on a background worker, cancellation may only be observed between filesystem calls; do not promise immediate interruption of an operating-system call already in progress.
 
-Filesystem enumeration and UI virtualization are separate concerns. Incremental enumeration can populate a collection progressively, but a control may still create one UI element per realized entry. The prototype must measure both data-loading responsiveness and rendering responsiveness. If a synchronous filesystem API is used on a background worker, cancellation may only be observed between filesystem calls; do not promise immediate interruption of an operating-system call already in progress.
+## 6. Open Work and Future Possibilities
 
-## 6. Initial Scope
+Core horizontal navigation, file operations, editing, previews, search, favorites, automatic session restoration, and Git are implemented. These are remaining improvements, not committed release dates.
 
-### First implementation target
+### Usability and maintenance
 
-Establish the core browsing experience before expanding into a full Explorer replacement:
+- **Transient status messages.** Automatically clear routine success and recoverable error text after a short timeout. A new notification replaces the previous one and restarts the timeout. Leave no persistent message or reserved notification space when idle; keep actionable errors visible until resolved or dismissed. Verify that older timers cannot clear newer notifications.
+- **Address selection.** On first click into the address bar, select the entire active folder path for copying or replacement. Allow normal cursor placement on subsequent clicks.
+- **Git repository list maintenance.** The overview already reports unavailable repositories. Extend Hide and Forget with removal of individual stale registrations and a confirmed **Remove missing repositories** action. Exclude unavailable repositories from batch operations. Do not discard temporarily disconnected or access-denied repositories automatically; restore availability when paths return. Removal affects only F-2 registration/approval, never repository files, Git history, or pinned folders. A replacement repository requires fresh approval.
 
-1. Open a chosen starting directory.
-2. Display its folders and files.
-3. Expand folders inline in any column.
-4. Navigate using horizontal Miller Columns mode.
-5. Preserve existing columns when opening a folder beside them or moving up within a column.
-6. Establish the shared state model so vertical layout can be added without a second navigation engine.
-7. Handle ordinary navigation errors without crashing or losing the current browsing state.
-8. Keep enumeration and rendering responsive for large folders.
+### Possible extensions
 
-### Later possibilities
+- Vertical Miller Columns and more flexible or detachable panes.
+- Named workspaces or saved sessions beyond existing automatic restoration, and customizable keyboard shortcuts.
+- Additional previews, thumbnails, metadata panels, search filters, and custom file icons.
+- ZIP creation/extraction, remote filesystems, cloud-provider integration and native shell context menu integration.
+- Broader text-format support, syntax highlighting, language servers, terminal integration beyond launching an external shell, and plugin systems.
 
-These are not commitments for the first implementation:
-
-- **External drag-and-drop compatibility.** F-2 uses Windows drag-and-drop for selected files and folders. Drops into Discord and browser upload controls still need cross-window testing.
-
-- Vertical Miller Columns and more advanced responsive layouts.
-- Tabs or saved browsing sessions.
-- **Subtle column resizing.** Hide the gray divider at rest. Make a small area in the gap between columns draggable, with a resize cursor on hover. Give the last column a similar grab area at its outer right edge.
-- **Select the address on click.** On the first click into the address bar, highlight the full active folder path so it is ready to copy or replace. Allow normal cursor placement on subsequent clicks.
-
-- Additional file previews and metadata panels.
-- Multiple independent browsing panes.
-- Customizable keyboard shortcuts.
-- Search and filtering.
-- Bookmarks or favorite locations.
-- Detachable or independently movable panels.
-
-Add these only when the core navigation model is working and the feature has a clear benefit.
+Keep additions focused on the existing direct browsing and editing experience.
 
 ## 7. Prior Art and Design References
 
@@ -185,15 +167,13 @@ F-2 should learn from established implementations while keeping its own implemen
 
 These references are research material, not dependencies. F-2 does not need to install or incorporate their code to learn from the interaction patterns. If code is ever considered for reuse, inspect its provenance, license, dependencies, and security implications first.
 
-## 8. Technical Direction — Selected for Prototype
+## 8. Technical Direction
 
-A prototype stack has been selected (§8.1). The criteria below describe the capabilities the stack must satisfy and the conditions that would justify revisiting the decision.
-
-Evaluate the selected stack against these criteria as the prototype is built. Reconsider alternatives only if evidence reveals a material mismatch:
+The implementation uses the stack in §8.1. Retain these criteria when evolving it; reconsider alternatives only if evidence reveals a material mismatch:
 
 - **Filesystem access:** reliable enumeration and navigation; asynchronous operations; cancellation; recoverable handling of inaccessible, removed, or changing paths.
 - **Large-directory rendering:** support for incremental updates and list virtualization; no full-directory UI construction or blocking filesystem work on the UI thread.
-- **State management:** a clear way to represent one shared navigation model and project it into both tree and column views.
+- **State management:** a clear way to represent one shared navigation model and project it into columns with inline trees.
 - **Input:** a first-class keyboard focus model with predictable keyboard and pointer behavior for selection, expansion, and navigation.
 - **Accessibility:** usable Windows accessibility support, including an accessible UI Automation (UIA) tree for controls and file entries. Avoid custom-drawn controls that cannot expose their structure and state.
 - **Windows integration:** native filesystem behavior and platform integration where useful, without coupling the design unnecessarily to one framework.
@@ -206,184 +186,83 @@ Do not add a dependency merely because a reference project uses it. Keep the sel
 
 ### 8.1 Technology decision
 
-**Selected prototype stack: WinUI 3 + C# + .NET 10 LTS + Windows App SDK.**
+**WinUI 3 + C# + .NET 10 LTS + Windows App SDK 2.7.0.** F-2 targets Windows 11 x64. The native .NET stack provides direct access to Windows filesystem and application integration APIs. Exact dependencies are in [F2.App.csproj](src/F2.App/F2.App.csproj); the recorded build toolchain is in §11.
 
-This is a Windows-only project, and the priorities are balanced performance, maintainability, and good Windows integration. WinUI 3 is Microsoft's recommended native UI framework for new Windows desktop applications. C#/.NET offers a practical application architecture and direct access to Windows APIs without introducing a separate web frontend and native backend.
+SPAN Finder is an implementation reference for native Miller-column browsing, not a dependency or a version template. Its source license must be reviewed before considering reuse.
 
-Use **.NET 10 LTS** as the prototype target rather than copying SPAN Finder's current .NET 8 target. As of this decision (2026-11-16), .NET 8 reached end of support on 2026-11-10, while .NET 10 LTS is supported through 2028-11-14. .NET 11 is newer but is a Standard Term Support release; .NET 10 LTS is the more conservative baseline for this project. Microsoft's current WinUI documentation lists C# with .NET 8 or later as supported.
-
-At the time of this design revision (November 2026), Microsoft's developer documentation identified Windows App SDK 2.6.5 as the latest stable release. Treat that as a dated reference, not a version pin: confirm the latest stable release and its compatibility with the actual project template, controls, deployment model, and package configuration when scaffolding. Record the exact Windows App SDK and Windows SDK versions selected.
-
-**Prior-art reference:** SPAN Finder is a close implementation reference for WinUI 3 file browsing and Miller Columns. Its published project configuration uses .NET 8 and Windows App SDK 1.8, and its feature reference documents MVVM, asynchronous directory loading, cancellation, and multiple folder views. Treat it as evidence that this UI approach is practical—not as a dependency or a version template. Its .NET 8 target is now out of support, and its GPL-3.0 license means its source must not be copied into F-2 without a deliberate license review.
-
-**Alternatives retained for comparison, not active candidates:**
-- **Qt 6:** strong model/view architecture and filesystem model; reconsider only if the WinUI prototype reveals a concrete limitation that outweighs C++ and Qt deployment/licensing costs.
-- **Avalonia:** capable .NET UI framework, but cross-platform support is not a current requirement.
-- **Tauri:** credible Rust + web UI approach, demonstrated by Dirwise, but adds a frontend/native boundary that provides little value for this Windows-only prototype.
-
-This is a **prototype technology decision**, not a claim that performance, accessibility, or deployment suitability has already been proven. Revisit it only if the prototype produces specific evidence against the criteria in this section.
+Alternatives retained for comparison: Qt (model/view architecture), Avalonia (cross-platform .NET), and Tauri (Rust with a web frontend). There is no current cross-platform requirement or demonstrated need for a different stack.
 
 References:
 - [Microsoft — WinUI 3](https://learn.microsoft.com/en-us/windows/apps/winui)
 - [Microsoft — Windows app development](https://learn.microsoft.com/en-us/windows/apps/)
 - [Microsoft — .NET support policy](https://dotnet.microsoft.com/en-us/platform/support/policy)
-- [Microsoft — Windows developer updates](https://learn.microsoft.com/en-us/windows/apps/whats-new/whats-new-for-developers)
 - [SPAN Finder source repository](https://github.com/LumiBearStudio/SpanFinder)
 - [Dirwise source repository](https://github.com/arcly-studio/dirwise)
 
-### 8.2 Architecture boundaries for the prototype
+### 8.2 Architecture boundaries
 
-Keep four responsibilities separate:
+Keep responsibilities separate:
 
 1. **Filesystem service:** enumerate immediate children of a directory, return stable path-based entries and metadata needed by the views, report recoverable errors, and honor cancellation. Provide the underlying filesystem operations used by navigation and document I/O. Define how reparse points are identified and how their targets are handled; do not assume the browsing root is a containment boundary.
-2. **Shared navigation state:** own the browsing root, active folder path, focus, selection, expanded-folder set, and navigation history. Derive the Miller column chain from this state. The editor must not own or redefine the file browser's active folder path.
+2. **Shared navigation state:** own independent open columns, each column's folder path, expanded folders, sort order and history, plus the active column, focused item and shared selection. Activating a column determines the active folder; selecting a file never navigates that column to a different folder. The editor must not own or redefine the active folder path.
 3. **Document/buffer service:** own open document buffers, per-buffer content, associated file paths, dirty state, and save/close lifecycle. Coordinate document loading, saving, external-change detection, and unsaved-change protection. Expose clear open, save, and close operations with change notifications. Keep document state independent of navigation state.
-4. **Presentation:** render the tree, horizontal Miller view, and integrated editor from their respective state models. Store view-specific scroll positions, column sizing, and other presentation details separately. Presentation changes must not silently mutate navigation or document state.
+4. **Presentation:** render inline trees, horizontal columns, and the integrated editor from their respective state models. Store view-specific scroll, column sizing, and presentation details separately. Presentation changes must not silently mutate navigation or document state.
+5. **Git workspace:** discover repositories, maintain approval and hidden-list state, and delegate reviewed operations to the core Git service. The Git panel follows the active column or an explicit repository selection without redefining navigation.
+6. **Media preview:** load previews from the focused file using cancellable work and Windows media playback where appropriate. Previewing must not change contents or launch another application.
 
-Neither browser presentation should own filesystem navigation state, and neither the editor nor its buffers should become a second source of truth for the active browsing location.
+The navigation model is authoritative; neither the editor nor the Git or preview panels become a second source of truth for the active browsing location.
 
-### 8.3 Integrated editing direction
+### 8.3 Integrated editing
 
-F-2 also includes a lightweight, Emacs-inspired text-editing workspace inside the same application window. The intent is to make browsing and editing parts of one continuous workflow—not to build a full IDE or reproduce all of Emacs.
+F-2 provides an Emacs-inspired text workspace based on plain WinUI `TextBox` controls and Markdown rendering. It is not intended to be a full IDE.
 
-**Initial editing model:**
-- Opening a supported text file creates or focuses a document buffer in the editor area.
-- Keep the file browser available alongside the editor, with a layout that can be resized or temporarily collapsed.
-- Opening a file must not discard the current browsing location, tree expansions, or column context.
-- Support multiple open buffers in the initial design, with a clear way to switch between them.
-- Track whether each buffer has unsaved changes and identify the associated file path.
-- Provide basic text editing, selection, clipboard operations, undo/redo, and save.
-- Wrap long lines to the visible editor width while retaining the file's original line breaks.
-- Provide an explicit close action and protect unsaved changes with a clear save/discard/cancel decision.
-- Opening a file is an explicit action; merely selecting or previewing a file must not execute it or launch an associated application.
-- Initially support ordinary text files only. Treat binary, very large, or unsupported files as non-editable and explain why rather than interpreting arbitrary bytes as text.
-- Preserve line endings and encoding where practical; detect and report unsupported or ambiguous encodings rather than silently corrupting content.
-- Define and test an initial supported text baseline before implementation: UTF-8 with and without BOM, and LF and CRLF line endings. Mixed line endings and other encodings must be detected and either preserved deliberately or reported as unsupported; never silently normalize them.
-- Establish a conservative maximum editable file size through prototype measurements. Files exceeding the supported limit must remain available to browse but must not be loaded into the editor as if they were ordinary small text files.
-- Saving should use a safe replacement strategy appropriate to Windows filesystem semantics. A failed or interrupted save must not silently destroy the prior on-disk file or the in-memory buffer.
-- Detect when a file changes externally after it was opened, including replacement of the file at the same path. Compare more than a timestamp where practical (for example, file identity and a content/version fingerprint). Before overwriting an externally changed file, surface the conflict and let the user decide how to proceed.
-- Saving writes to the original file path. Save As can be considered after the basic open/edit/save path is reliable.
-
-**Emacs-inspired, but not Emacs scope:** buffers, keyboard-oriented navigation, direct file opening, and keeping multiple pieces of work available are the useful concepts. A Lisp environment, extensible command system, packages, macros, terminals, language servers, and full Emacs keybinding compatibility are not part of the initial target.
-
-**WinUI control note:** Microsoft's WinUI guidance distinguishes a plain multiline `TextBox` for plain text from `RichEditBox` for formatted documents. Start by evaluating `TextBox` for the plain-text editing prototype; do not choose `RichEditBox` just because its name sounds more capable. Validate large-file behavior, undo/redo, keyboard handling, and encoding/newline preservation before committing to the editor control.
+- Open or focus a document buffer without discarding the browser's column context. Switch between open buffers and hide or restore the editor without losing unsaved changes.
+- Edit, select, copy, paste, undo/redo and save; wrap long lines at the editor width without changing saved line breaks.
+- The supported baseline is UTF-8 with or without BOM, LF and CRLF line endings, and ordinary text files up to the current 1 MiB limit. Unsupported encodings, mixed line endings, binary data and oversized files must be rejected rather than silently converted.
+- Track dirty buffers; ask before discarding changes on close. Check file identity and content before saving so external modifications or replacement do not go unnoticed. Use a safe same-directory replacement and retain the in-memory buffer if saving fails.
+- Save to the original file path. Save As, broader encoding support, and advanced editor features are possible extensions.
+- Markdown preview and Git diff/conflict views complement the editor without reducing the user's control over saved file contents.
 
 References:
 - [Microsoft — TextBox](https://learn.microsoft.com/en-us/windows/windows-app-sdk/api/winrt/microsoft.ui.xaml.controls.textbox)
-- [Microsoft — RichEditBox](https://learn.microsoft.com/en-us/windows/windows-app-sdk/api/winrt/microsoft.ui.xaml.controls.richeditbox)
 - [GNU Emacs — Buffers](https://www.gnu.org/software/emacs/manual/html_node/emacs/Buffers.html)
 - [GNU Emacs — Visiting Files](https://www.gnu.org/software/emacs/manual/html_node/emacs/Visiting.html)
 
-Avoid adding a database, indexing service, file-operation engine, shell extension layer, or third-party file-manager dependency to prove the navigation and editing design.
+## 9. Verification Strategy
 
+Run relevant core checks and Windows UI smoke checks against each changed candidate. Record exact results in §11; implementation or inspection alone is not test evidence.
 
-## 9. Prototype Scope and Verification
+- **Navigation:** independent column paths, history, sorting and expansion; explicit activation; multi-selection; stale selection and path protection after moves or deletions.
+- **Files and performance:** immediate-child enumeration, cancellation, late-result protection, empty or inaccessible directories, 10,000-entry fixtures, selection and transfer safety. Measure data loading separately from rendering and input responsiveness.
+- **Editor/document safety:** open/edit/save/switch lifecycle, dirty-state protection, safe replacement, external modifications or identity changes, supported encoding and line-ending round trips, and handling of unsupported formats and oversized files.
+- **Windows interactions:** column navigation and resizing, keyboard and mouse gestures, clipboard, drag-and-drop, Recycle Bin recovery, search, pins, session restoration, Markdown preview, and media playback.
+- **Git:** discovery, local approval, staging and unstaging, diffs, tracked-branch sync, conflicts, batch selection, and skipping dirty, stale, unavailable or otherwise unsafe operations. Use disposable repositories and local remotes for isolated checks; verify remote authentication separately.
+- **Distribution:** build and test the exact x64 installer before claiming installation, upgrade or uninstall support.
 
-The first candidate is a focused navigation-and-editing prototype, not a complete file manager or IDE.
+### Known verification gaps
 
-### 9.1 Included
-
-1. Start at a user-selected ordinary filesystem directory.
-2. Enumerate that directory's immediate children and display folders and files.
-3. Provide an expand-in-place tree presentation.
-4. Provide horizontal Miller Columns, where a single click expands inline and activation opens the next column.
-5. Drive both presentations from one shared navigation state.
-6. Keep the current folder and inline expansion independent across all open columns.
-7. Load directory contents on demand, asynchronously, and with cancellation.
-8. Prevent stale enumeration results from replacing the contents of a newer active location.
-9. Show loading and recoverable access/error states without losing the last valid navigation context.
-10. Open a supported text file inside the same application window.
-11. Edit and save the text file at its original path.
-12. Keep the browser's navigation context intact while editing.
-13. Open more than one text-file buffer and switch between them.
-14. Track unsaved changes and protect them when closing a buffer or the application.
-15. Detect an external file modification before saving over a changed on-disk version.
-16. Preserve supported text encoding and line endings and surface unsupported formats.
-17. Move files and folders from the tree into a selected destination in Columns, with name-conflict protection.
-
-### 9.2 After the functional prototype
-
-The first prototype is scoped in §9.1. The following features are planned for subsequent milestones.
-
-- **Transient bottom status messages.** Automatically clear routine success and recoverable error text (such as “Could not find file”) after a short timeout. A new notification replaces the previous one and restarts the timeout. Leave no persistent message or reserved notification space when idle; keep actionable errors visible until resolved or dismissed. Verify that routine messages disappear, newer notifications are not cleared by older timers, and actionable errors remain accessible.
-
-- ZIP creation and extraction.
-- Previews, thumbnails, search, bookmarks, remote filesystems, cloud-provider integration, shell context menus, and custom file icons.
-- Vertical Miller layout, syntax highlighting, language servers, terminal integration, plugin systems, and broader workspace/session persistence.
-
-- **Git repository list maintenance.** Recheck remembered repository paths when Git opens or the repository list refreshes. Mark missing or inaccessible repositories as unavailable and exclude them from batch actions. Extend the existing Hide and Forget controls with **Remove from list** for individual entries (including missing ones) and **Remove missing repositories** for confirmed missing entries. Preserve temporarily unavailable entries when a drive is disconnected or access is denied, and restore their availability when the path returns. Removal affects only F-2's saved repository registration/approval, never repository files, Git history, or pinned folders. Verify that deleted or moved repositories can be removed, temporary drive disconnections do not discard entries, and a replacement repository requires fresh approval.
-
-### 9.3 Verification plan
-
-Build the smallest useful verification set after inspecting the scaffold and available test tooling:
-
-- **Navigation-state tests:** active path remains authoritative; column levels derive from the root-to-active path; Columns navigation retains expanded tree branches; focus and selection are reconciled by path; presentation changes do not mutate navigation state.
-- **Filesystem-service tests:** immediate-child enumeration, empty folders, inaccessible or removed paths, cancellation, and late-result/stale-request protection. Use isolated temporary directories where practical.
-- **UI smoke checks:** open a chosen folder, navigate several levels, keep two folders visible, return to an ancestor, and move disposable items between the panes.
-- **Responsiveness check:** exercise a representative large directory and observe whether input remains responsive and entries appear without waiting for a full recursive scan. Record the test conditions; do not claim a performance threshold until it has been measured.
-- **Editor/document tests:** establish the basic open/edit/save/switch lifecycle; verify that opening loads expected content, editing marks the buffer dirty, saving writes the expected content, closing a dirty buffer requires an explicit decision, switching buffers preserves each buffer's content and dirty state, external modifications are detected before overwrite, and unsupported/binary input is not silently saved as text. These checks prove the intended prototype loop; they do not establish comprehensive editor compatibility.
-- **Basic text-safety checks:** use representative fixtures for UTF-8 with and without BOM and LF/CRLF line endings. Verify open/edit/save fidelity, explicit handling of mixed line endings and unsupported encodings, and safe behavior for oversized files. Defer a broader encoding and newline compatibility matrix until after the first prototype. Record limitations and formats not supported.
-- **Tree rendering check:** measure built-in WinUI `TreeView` with a representative large directory, separately from enumeration timing. If responsiveness or memory use is unacceptable, evaluate a virtualized custom tree before expanding scope.
-
-Do not choose or add a separate test framework before inspecting the actual project scaffold. Record commands and results only after they have been run on the candidate.
-
-### 9.4 Prototype completion gate
-
-The prototype is successful when:
-
-- Every column uses the same inline tree controls and keeps its own path and history.
-- Browsing in either pane keeps the other pane available. The user can move files and folders between them.
-- Filesystem enumeration remains responsive and stale results cannot overwrite the current location.
-- A user can open, edit, save, and switch between ordinary text-file buffers without losing browser context.
-- Unsaved changes are protected, and external modifications are detected before overwriting.
-- The supported baseline text format can be saved without silent encoding or line-ending corruption.
-
-The gate establishes the core navigation and editing workflows, not comprehensive file-manager or text-editor compatibility. Broader encoding compatibility, advanced editor features, and vertical Miller layout remain future work.
+Broader filesystem and display performance profiling, denied-access and link-traversal fixtures, exhaustive cross-application drag-and-drop compatibility, remote Git authentication, installation of the current candidate, and other machines/architectures remain unverified or incompletely covered by recorded checks.
 
 ## 10. Acceptance Criteria for the Core Experience
 
-The first usable version should demonstrate all of the following:
+These are ongoing behavioral requirements, not a claim that every check was rerun on the latest version.
 
-- [ ] The user can open a starting directory.
-- [ ] The folder hierarchy is understandable at a glance.
-- [ ] Tree mode expands and collapses folders inline.
-- [ ] Clicking a tree folder row selects it and toggles expansion without changing the active folder.
-- [ ] Ctrl/Shift selection leaves branches alone, and Left/Right control expansion from the keyboard.
-- [ ] Double-clicking a tree folder row or pressing Enter while it is focused activates that folder and changes the active folder path.
-- [ ] Expanding a child does not remove its parent or siblings from view.
-- [ ] Column mode shows the ancestor chain alongside the active folder's contents.
-- [ ] Opening a folder in an earlier column replaces the deeper columns. Up opens the physical parent, including above the current root.
-- [ ] A single click expands a Columns folder inline. Double-click or Enter opens it in the next column.
-- [ ] Selecting a file in Miller Columns changes focus/selection without changing the active folder.
-- [ ] Multi-selecting sibling folders never creates multiple active paths or parallel column chains.
-- [ ] Up replaces only the folder in the column whose arrow was clicked. Opening or closing a column preserves its neighbors.
-- [ ] Name collisions preserve source and destination items.
-- [ ] Horizontal tree and horizontal Miller layouts are usable.
-- [ ] The shared navigation model can support future vertical arrangements without requiring a separate navigation engine. This is a model-design requirement, not a requirement to implement a vertical Miller view in the prototype.
-- [ ] Expanding a folder in a large directory keeps the interface responsive.
-- [ ] Loading, partial results, cancellation, and inaccessible-folder errors are handled visibly and safely.
-- [ ] Long paths and changing or removed filesystem entries are handled gracefully.
-- [ ] Symbolic links, junctions, and other reparse points have an explicit navigation policy; the browsing root is not mistakenly treated as a security boundary.
-- [ ] Focus, selection, activation, and active-folder changes behave consistently, including multi-selection.
-- [ ] Explicitly collapsed tree branches are not immediately reopened by automatic active-path revelation.
-- [ ] Tree enumeration and tree UI rendering are measured separately; the chosen tree control meets the prototype's responsiveness needs.
-- [ ] Navigation does not depend on downloading or executing third-party file-manager projects.
-- [ ] A supported text file can be opened inside the F-2 window.
-- [ ] The browser remains available while a document is being edited.
-- [ ] Opening a document does not change the active folder path or discard navigation context.
-- [ ] Multiple document buffers can remain open and be switched between.
-- [ ] Unsaved changes are clearly indicated and protected when closing a buffer.
-- [ ] Saving writes to the intended file path and reports failures without losing the buffer's content.
-- [ ] External modifications are detected before an overwrite.
-- [ ] Unsupported or binary files are not silently treated as editable text.
+- Inline folder expansion preserves the parent and sibling context; double-click or Enter opens or activates an adjacent column without disturbing unrelated columns.
+- Each column retains its own folder, history, sort, expansion and identity when reordered. Up opens the physical parent in that column. Selecting a file changes selection or focus (and can activate its column), never that column's folder path.
+- Keyboard and mouse multi-selection respect expansion; explicitly collapsed branches stay collapsed until reopened. Name collisions preserve both source and destination.
+- Asynchronous loading and cancellation preserve the last valid context. Late results, inaccessible directories, long paths, links and changing files do not corrupt navigation state.
+- Local links, junctions and reparse points are handled explicitly; a browsing root is not a security boundary. Browsing and previewing never execute files.
+- The browser remains available during editing; multiple buffers can remain open. Save protects dirty content, the destination file, supported encoding and line endings, and external changes.
+- Git changes are user-reviewed; batch actions skip ineligible operations and report results. Media and Markdown previews are usable without discarding editor or browsing context.
+- Keep navigation independent of presentation so future vertical layouts do not require a second navigation engine.
 
-These criteria describe intended behavior. They are not evidence that any feature has been implemented or tested. Vertical Miller layout has a design direction but remains a later implementation target, not a first-release acceptance requirement.
+These criteria establish the core experience, not full Windows Explorer or IDE compatibility.
 
 ## 11. Development and Change Record
 
 Use the project's adopted Development State Machine Workflow for substantial implementation work. Keep this README as the canonical living design document and update it in place. Use Git history for prior revisions; do not create version-suffixed copies.
 
-The project should establish its implementation baseline, technology choices, test approach, and maintenance record when implementation begins. Until then, keep design decisions and open questions here rather than inventing implementation status.
+Maintain the implemented baseline, technology choices, open work, and recorded verification here. Keep current behavior distinct from older candidate results.
 
 ### Workflow adoption and project-specific application
 
@@ -392,10 +271,10 @@ F-2 initially adopted **Development State Machine Workflow v1.9.2**. This record
 Apply the workflow proportionately:
 
 - **S1–S3 — Design and readiness:** maintain this README as the single canonical design; define observable acceptance checks; resolve scope and architecture contradictions before implementation; identify the current accepted baseline and the exact repository branch before writing.
-- **S4 — Implementation:** create a scoped scaffold/candidate on the existing branch, preserve the baseline, and assign a separate SemVer sequence to the application code/build artifact. Record exact .NET SDK, Windows App SDK, Windows SDK, project template, and deployment configuration actually selected.
+- **S4 — Implementation:** implement a scoped candidate on the existing branch, preserve the baseline, and assign a separate SemVer sequence to the application code/build artifact. Record exact .NET SDK, Windows App SDK, Windows SDK, project template, and deployment configuration actually selected.
 - **S5–S7 — Review, verification, and acceptance:** inspect the candidate diff; run the applicable tests and build/runtime checks; record PASS, FAIL, BLOCKED, or NOT RUN against the exact candidate. Do not treat a scaffold build as proof of navigation or editor behavior.
 - **S8–S10 — Repair, maintenance, and next decision:** preserve failed candidate evidence, repair in a new code version, and update a single canonical maintenance record only after the agreed acceptance gate passes.
-- **Pause/resume:** use the workflow's §10 checkpoint procedure and the Context Continuity module. Update this design or the future maintenance/test record that best fits the state; do not create per-session checkpoint files.
+- **Pause/resume:** use the workflow's §10 checkpoint procedure and the Context Continuity module. Update this design or the existing verification record that best fits the state; do not create per-session checkpoint files.
 
 Load these supporting Meta-Modules at the corresponding development stages rather than duplicating their procedures here:
 
@@ -462,6 +341,18 @@ Scroll over the preview to browse images, animated GIFs, video, and audio in the
 Select a file in **Changes**, **Staged**, **Incoming**, or **Outgoing** to see its read-only patch in the editor pane. **Changes** compares the saved working file with the index, and **Staged** shows what will go into the next commit. Changed images can show Before and After side by side. Close the preview to return to any open editor tabs. Drag the gap above Git or the image preview to resize the panel vertically. Double-click the image in the browser preview to open it in the Windows default app.
 
 Conflicted files appear first in **Changes**. Double-click one or select **Resolve in editor**. Use **Next conflict** to jump between blocks or edit the text directly. **Keep top**, **Keep bottom**, and **Keep both** open a preview where you can compare the replacement text. **Apply to editor** updates the open buffer. Use **Save and stage** after clearing the markers to write the resolution and stage it, then **Commit merge** when all conflicts have been staged. For a binary file or deletion you have resolved in the working tree, right-click the file and choose **Stage working resolution**.
+
+### Verification for 0.24.1
+
+- Windows x64 Debug built with zero warnings or errors. All 111 standard checks passed.
+- Verified video playback beside the controls, audio seeking, both Open with entry points, GIF animation, and wheel browsing from GIF to video to audio.
+
+### Previous candidate verification
+
+These historical checks are retained for their stated versions; they do not establish that the current candidate has been retested.
+
+<details>
+<summary>Verification history (0.1.3–0.24.0)</summary>
 
 ### Verification for 0.1.3
 
@@ -585,8 +476,7 @@ Conflicted files appear first in **Changes**. Double-click one or select **Resol
 - **PASS — Release UI smoke.** The self-contained app opened on Windows. A repository showed Git disabled by default. Cancel kept Git disabled, and enabling it loaded the repository’s status.
 - **PASS — Setup smoke.** The installer ran as a standard user. Verified that both shortcuts point at the installed executable and that the installed app opens.
 - **Uninstall verification.** The installer registered an uninstaller. Its run remains unverified.
-- **Privacy and security review.** GitHub’s current main history uses a neutral author and committer identity in the rewritten commits. Copies of the original public commits may still be accessible by old links or from existing clones. Gitleaks found no recognized secrets in the 15 audited commits or the checked working files. A targeted scan of the 550-file release payload found no matches for the known identifying details or local build paths. NuGet’s advisory data matched none of the 20 package versions checked.
-# F-2-File-Finder
+- **Historical privacy and security review.** At the time of the 0.18.0 review, the audited history used a neutral author and committer identity in the rewritten commits. Copies of the original public commits may still be accessible by old links or from existing clones. Gitleaks found no recognized secrets in the 15 audited commits or the checked working files. A targeted scan of the 550-file release payload found no matches for the known identifying details or local build paths. NuGet’s advisory data matched none of the 20 package versions checked.
 
 ### Verification for 0.20.0
 
@@ -633,7 +523,4 @@ Conflicted files appear first in **Changes**. Double-click one or select **Resol
 - Windows x64 Debug built with zero warnings or errors. All 111 standard checks passed.
 - Verified compact MP4 controls and tested WAV, MP3, and FLAC playback on Windows. Each file opened paused and started after Play.
 
-### Verification for 0.24.1
-
-- Windows x64 Debug built with zero warnings or errors. All 111 standard checks passed.
-- Verified video playback beside the controls, audio seeking, both Open with entry points, GIF animation, and wheel browsing from GIF to video to audio.
+</details>
