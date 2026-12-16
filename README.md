@@ -164,6 +164,7 @@ F-2 should learn from established implementations while keeping its own implemen
 | [SPAN Finder](https://lumibearstudio.github.io/) | Windows-oriented Miller Columns file browser | Column navigation and how a modern Windows app presents it |
 | [OneCommander](https://www.onecommander.com/) | Windows file browsing with multiple layouts and panes | Layout flexibility and preview integration |
 | [Dirwise](https://github.com/arcly-studio/dirwise) | Column-oriented Windows file browsing | Keyboard-first navigation and pane behavior |
+| [Verification Skill Example](https://github.com/poteto/verification-skill-example) | Feature-level verification catalog organized by actual user paths | Adapt a scoped behavior inventory for navigation, selection, editing, Git, media and drag/drop; verify visible results, file effects and persistence through Windows-native UI checks. The example is fictional and omits its driver; it is a method reference, not a WinUI automation dependency. |
 
 These references are research material, not dependencies. F-2 does not need to install or incorporate their code to learn from the interaction patterns. If code is ever considered for reuse, inspect its provenance, license, dependencies, and security implications first.
 
