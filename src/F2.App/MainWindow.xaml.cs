@@ -249,9 +249,19 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private async void CloseActiveEditorTab(object sender, RoutedEventArgs args)
+    {
+        if (ActiveView is { } view) await CloseEditorTabAsync(view.Tab);
+    }
+
     private async void CloseTabRequested(TabView sender, TabViewTabCloseRequestedEventArgs args)
     {
-        if (busy || Browser.IsTransferring || args.Tab is not TabViewItem tab || !views.TryGetValue(tab, out var view))
+        if (args.Tab is TabViewItem tab) await CloseEditorTabAsync(tab);
+    }
+
+    private async Task CloseEditorTabAsync(TabViewItem tab)
+    {
+        if (busy || Browser.IsTransferring || !views.TryGetValue(tab, out var view))
         {
             return;
         }

@@ -227,7 +227,8 @@
         </Grid>
 
         <Border x:Name="PreviewCard" Grid.Row="2" Height="170" Padding="8" Margin="0,4,0,0" Visibility="Collapsed"
-                PointerWheelChanged="BrowseImagesWithWheel" PointerExited="ResetPreviewWheel"
+                PointerWheelChanged="BrowseMediaWithWheel" PointerExited="ResetPreviewWheel"
+                ContextRequested="PreviewContextRequested"
                 Style="{StaticResource BrowserCard}">
             <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
@@ -238,18 +239,36 @@
                 <Border CornerRadius="4" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
                     <Grid>
                         <Image x:Name="PreviewImage" Stretch="Uniform"
-                               DoubleTapped="OpenPreviewImage"
-                               ToolTipService.ToolTip="Double-click to open. Scroll to browse images in this folder." />
-                        <TextBlock x:Name="PreviewState" HorizontalAlignment="Center" VerticalAlignment="Center"
+                               DoubleTapped="OpenPreviewDefault" CanDrag="True" DragStarting="DragPreviewFile"
+                               ToolTipService.ToolTip="Double-click to open. Drag to copy the original file." />
+                        <MediaPlayerElement x:Name="PreviewMedia" Visibility="Collapsed" AutoPlay="False"
+                                            AreTransportControlsEnabled="False" Stretch="Uniform"
+                                            DoubleTapped="OpenPreviewDefault" />
+                        <TextBlock x:Name="PreviewState" IsHitTestVisible="False" HorizontalAlignment="Center" VerticalAlignment="Center"
                                    TextWrapping="Wrap" Margin="8" FontSize="12" />
                     </Grid>
                 </Border>
                 <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
-                    <TextBlock x:Name="PreviewName" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="PreviewName" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                               CanDrag="True" DragStarting="DragPreviewFile" />
                     <TextBlock x:Name="PreviewSize" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" />
+                    <Grid x:Name="PreviewPlaybackControls" Visibility="Collapsed" ColumnSpacing="6">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Button x:Name="PreviewPlay" Content="Play" Click="TogglePreviewPlayback"
+                                Height="27" MinHeight="0" Padding="7,0" FontSize="12" IsEnabled="False" />
+                        <Slider x:Name="PreviewSeek" Grid.Column="1" VerticalAlignment="Center"
+                                Minimum="0" Maximum="1" StepFrequency="0.1" IsThumbToolTipEnabled="False"
+                                IsEnabled="False" ValueChanged="SeekPreview"
+                                AutomationProperties.Name="Playback position" />
+                    </Grid>
+                    <Button Content="Open with…" Click="OpenPreviewWith" Height="27" MinHeight="0"
+                            Padding="7,0" FontSize="12" />
                 </StackPanel>
                 <Button Grid.Column="2" VerticalAlignment="Top" Style="{StaticResource ToolbarIcon}"
-                        Click="HideImagePreview" ToolTipService.ToolTip="Hide image preview" AutomationProperties.Name="Hide image preview">
+                        Click="HideImagePreview" ToolTipService.ToolTip="Hide media preview" AutomationProperties.Name="Hide media preview">
                     <FontIcon Glyph="&#xE711;" FontSize="11" />
                 </Button>
             </Grid>
@@ -283,10 +302,8 @@
                                 Padding="7,0" FontSize="12" />
                         <Button x:Name="GitEnable" Content="Enable Git" Click="EnableGit" Visibility="Collapsed"
                                 Height="27" MinHeight="0" Padding="7,0" FontSize="12" />
-                        <Button x:Name="GitRefresh" Style="{StaticResource ToolbarIcon}" Click="RefreshGit"
-                                AutomationProperties.Name="Refresh Git status" ToolTipService.ToolTip="Refresh Git status">
-                            <FontIcon Glyph="&#xE72C;" FontSize="11" />
-                        </Button>
+                        <Button x:Name="GitRefresh" Content="Refresh" Click="RefreshGit" Height="27" MinHeight="0"
+                                Padding="7,0" FontSize="12" ToolTipService.ToolTip="Refresh local Git status" />
                         <Button x:Name="GitSyncMenu" Click="ShowGitSyncMenu" Height="27" MinHeight="0"
                                 Padding="7,0" FontSize="12" AutomationProperties.Name="Sync options">
                             <StackPanel Orientation="Horizontal" Spacing="5">
@@ -381,10 +398,8 @@
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
                         <Button x:Name="GitScanButton" Content="Scan folder…" Click="AddGitSearchFolder"
                                 Height="27" MinHeight="0" Padding="7,0" FontSize="12" />
-                        <Button x:Name="GitOverviewRefresh" Style="{StaticResource ToolbarIcon}" Click="RefreshGitOverview"
-                                AutomationProperties.Name="Refresh local repositories" ToolTipService.ToolTip="Refresh local repositories">
-                            <FontIcon Glyph="&#xE72C;" FontSize="11" />
-                        </Button>
+                        <Button x:Name="GitOverviewRefresh" Content="Refresh" Click="RefreshGitOverview" Height="27" MinHeight="0"
+                                Padding="7,0" FontSize="12" ToolTipService.ToolTip="Refresh local repositories" />
                         <Button x:Name="GitCheckRemotes" Content="Check remotes" Click="CheckGitRemotes"
                                 Height="27" MinHeight="0" Padding="7,0" FontSize="12" />
                         <Button x:Name="GitOverviewClose" Style="{StaticResource ToolbarIcon}" Click="CloseGitPanel"

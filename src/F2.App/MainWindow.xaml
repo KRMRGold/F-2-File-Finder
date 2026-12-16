@@ -55,8 +55,11 @@
                     <ToggleButton x:Name="MarkdownPreviewButton" Grid.Column="2" Content="Markdown preview"
                                   Click="ToggleMarkdownPreview" Visibility="Collapsed" Padding="7,2" FontSize="12"
                                   ToolTipService.ToolTip="Show or hide the rendered Markdown preview" />
-                    <Button Grid.Column="3" Content="Hide" Click="HideEditor" Padding="7,2" FontSize="12"
-                            AutomationProperties.Name="Hide editor" />
+                    <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="4">
+                        <Button Content="Hide" Click="HideEditor" Padding="7,2" FontSize="12" AutomationProperties.Name="Hide editor" />
+                        <Button Click="CloseActiveEditorTab" Padding="7,2" AutomationProperties.Name="Close active tab"
+                                ToolTipService.ToolTip="Close active tab"><FontIcon Glyph="&#xE711;" FontSize="11" /></Button>
+                    </StackPanel>
                 </Grid>
                 <Border x:Name="ConflictPanel" Grid.Row="1" Visibility="Collapsed" Padding="7" Margin="0,0,0,4"
                         CornerRadius="5" Background="{ThemeResource ControlFillColorSecondaryBrush}">

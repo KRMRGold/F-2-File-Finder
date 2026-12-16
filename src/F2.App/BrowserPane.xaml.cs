@@ -50,6 +50,9 @@ public sealed partial class BrowserPane : UserControl
         watchTimer.Interval = TimeSpan.FromMilliseconds(300);
         watchTimer.IsRepeating = false;
         watchTimer.Tick += (_, _) => RefreshChangedFolders();
+        previewPlaybackTimer = DispatcherQueue.CreateTimer();
+        previewPlaybackTimer.Interval = TimeSpan.FromMilliseconds(250);
+        previewPlaybackTimer.Tick += (_, _) => UpdatePreviewPlayback();
     }
 
     public async Task OpenInitialFolderAsync(string? path)
@@ -92,6 +95,7 @@ public sealed partial class BrowserPane : UserControl
         searchWork?.Cancel();
         StopFolderWatching();
         previewWork?.Cancel();
+        StopPreviewMedia();
         gitRead?.Cancel();
         overviewRead?.Cancel();
         gitDiffRead?.Cancel();

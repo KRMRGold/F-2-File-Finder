@@ -89,12 +89,12 @@ public sealed partial class BrowserPane
     }
 
     private async void RefreshGitOverview(object sender, RoutedEventArgs args) =>
-        await LoadGitOverviewAsync(checkRemotes: false);
+        await LoadGitOverviewAsync(checkRemotes: false, manualRefresh: true);
 
     private async void CheckGitRemotes(object sender, RoutedEventArgs args) =>
         await LoadGitOverviewAsync(checkRemotes: true);
 
-    private async Task LoadGitOverviewAsync(bool checkRemotes)
+    private async Task LoadGitOverviewAsync(bool checkRemotes, bool manualRefresh = false)
     {
         if (!CanUseOverview) return;
         using var read = new CancellationTokenSource();
@@ -103,7 +103,8 @@ public sealed partial class BrowserPane
         string[] knownRoots = overviewRows.Keys.ToArray();
         IReadOnlySet<string> hiddenRoots = hiddenOverviewRoots;
         UpdateGitOverviewButtons();
-        GitOverviewNote.Text = checkRemotes ? "Checking tracked remotes…" : "Reading local repositories…";
+        GitOverviewNote.Text = checkRemotes ? "Checking tracked remotes…"
+            : manualRefresh ? "Refreshing local repositories…" : "Reading local repositories…";
         try
         {
             var result = await Task.Run(
@@ -118,6 +119,7 @@ public sealed partial class BrowserPane
             overviewNote = string.Join(" ", new[]
             {
                 checkRemotes ? $"Checked {result.Fetched:N0} tracked remotes." : null,
+                manualRefresh ? $"Local repositories refreshed at {DateTime.Now:t}." : null,
                 result.Incomplete ? "Scan was partial. Some folders could not be read or the scan limit was reached." : null,
                 result.Rows.Length == 0 ? "Scan a folder that contains your projects." : "Ahead and behind counts use the last fetch.",
             }.OfType<string>());
@@ -280,6 +282,7 @@ public sealed partial class BrowserPane
     private void UpdateGitOverviewButtons()
     {
         GitScanButton.IsEnabled = GitOverviewRefresh.IsEnabled = CanUseOverview;
+        GitOverviewRefresh.Content = overviewRead is null ? "Refresh" : "Refreshing…";
         GitOverviewClose.IsEnabled = !gitWriting && !IsTransferring;
         GitCheckRemotes.IsEnabled = CanUseOverview && overviewRows.Values.Any(row =>
             !hiddenOverviewRoots.Contains(row.Root) && row.Status is { } status && CanFetchOverview(status));

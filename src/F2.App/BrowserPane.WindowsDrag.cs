@@ -57,6 +57,27 @@ public sealed partial class BrowserPane
         }
     }
 
+    private void DragPreviewFile(UIElement sender, DragStartingEventArgs args)
+    {
+        if (stopped || IsTransferring || PreviewCard.Visibility != Visibility.Visible || previewDragFile is not { } file)
+        {
+            args.Cancel = true;
+            return;
+        }
+
+        try
+        {
+            args.Data.SetStorageItems([file], readOnly: true);
+            args.Data.RequestedOperation = DataPackageOperation.Copy;
+            args.AllowedOperations = DataPackageOperation.Copy;
+        }
+        catch (Exception error) when (IsDragError(error))
+        {
+            args.Cancel = true;
+            ShowNotice($"Couldn't drag the preview file. {error.Message}");
+        }
+    }
+
     private async void SupplyWindowsFiles(UIElement sender, DragStartingEventArgs args)
     {
         if (outboundFiles is not { } pending)

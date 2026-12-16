@@ -63,7 +63,13 @@ public sealed partial class BrowserPane
         }
     }
 
-    private void RefreshGit(object sender, RoutedEventArgs args) => UpdateGitFolder(GitLocation, force: true);
+    private async void RefreshGit(object sender, RoutedEventArgs args)
+    {
+        if (GitRefresh.IsEnabled && GitLocation is { } folder)
+        {
+            await LoadGitAsync(folder, manualRefresh: true);
+        }
+    }
 
     internal void RefreshAfterFileChange() => ScheduleRender(immediate: true);
 
@@ -81,7 +87,8 @@ public sealed partial class BrowserPane
         }
     }
 
-    private async Task LoadGitAsync(string folder, string? notice = null, bool reuseRepositoryStatus = false)
+    private async Task LoadGitAsync(string folder, string? notice = null, bool reuseRepositoryStatus = false,
+        bool manualRefresh = false)
     {
         GitBrowserState? current = reuseRepositoryStatus && gitRepository is { } priorRepository && gitStatus is { } priorStatus
             ? new GitBrowserState(priorRepository.Root, priorRepository, priorStatus, null, null) : null;
@@ -90,9 +97,9 @@ public sealed partial class BrowserPane
         using var read = new CancellationTokenSource();
         gitRead = read;
         UpdateGitButtons();
-        if (notice is null && gitStatus is null)
+        if (manualRefresh || (notice is null && gitStatus is null))
         {
-            GitFeedback.Text = "Reading local status…";
+            GitFeedback.Text = manualRefresh ? "Refreshing local Git status…" : "Reading local status…";
         }
 
         try
@@ -127,6 +134,10 @@ public sealed partial class BrowserPane
                     { Ahead: > 0, Behind: > 0 } => "Commit or stash working changes before merging incoming commits.",
                     _ => "",
                 };
+            }
+            if (manualRefresh && result.Error is null)
+            {
+                GitFeedback.Text = $"Local Git status refreshed at {DateTime.Now:t}. {GitFeedback.Text}".TrimEnd();
             }
             ShowGitStatus();
             UpdateGitPathBadges();
@@ -325,6 +336,7 @@ public sealed partial class BrowserPane
         }
         bool ready = gitRead is null && !gitWriting && !IsTransferring;
         GitRefresh.IsEnabled = ready;
+        GitRefresh.Content = gitRead is null ? "Refresh" : "Refreshing…";
         GitDetailsClose.IsEnabled = !gitWriting && !IsTransferring;
         GitEnable.IsEnabled = ready;
         GitRepositoryMenu.IsEnabled = !gitWriting && !IsTransferring;
