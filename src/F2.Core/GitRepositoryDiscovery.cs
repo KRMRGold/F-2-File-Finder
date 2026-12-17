@@ -2,8 +2,33 @@ namespace F2.Core;
 
 public sealed record GitDiscoveryResult(IReadOnlyList<string> Roots, bool Incomplete);
 
+public enum GitLocationState { Present, Missing, Unavailable }
+
 public static class GitRepositoryDiscovery
 {
+    public static GitLocationState Inspect(string root)
+    {
+        try
+        {
+            string path = LocalPaths.Normalize(root);
+            var drive = new DriveInfo(Path.GetPathRoot(path)!);
+            if (!drive.IsReady) return GitLocationState.Unavailable;
+            try
+            {
+                LocalPaths.RequireOrdinaryPath(Path.Combine(path, ".git"));
+                return GitLocationState.Present;
+            }
+            catch (Exception error) when (error is DirectoryNotFoundException or FileNotFoundException)
+            {
+                return drive.IsReady ? GitLocationState.Missing : GitLocationState.Unavailable;
+            }
+        }
+        catch (Exception error) when (IsUnavailable(error))
+        {
+            return GitLocationState.Unavailable;
+        }
+    }
+
     public static GitDiscoveryResult Scan(IEnumerable<string> folders, CancellationToken token = default,
         int directoryLimit = 15_000)
     {

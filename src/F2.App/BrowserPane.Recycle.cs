@@ -149,13 +149,14 @@ public sealed partial class BrowserPane
         RecycleFeedback.Text = restore ? "Restoring…" : "Deleting…";
         int completed = 0;
         var removedPaths = new HashSet<string>(LocalPaths.Comparer);
+        var restored = new List<string>();
         string? failure = null;
         try
         {
             if (empty)
             {
                 await RecycleBin.EmptyAsync(ShellOwner);
-                removedPaths.UnionWith(undo.SelectMany(step => step.Items)
+                removedPaths.UnionWith(undo.Concat(redo).SelectMany(step => step.Items)
                     .Select(item => item.Recycled?.RecyclePath).OfType<string>());
             }
             else
@@ -165,6 +166,7 @@ public sealed partial class BrowserPane
                     if (restore)
                     {
                         await RecycleBin.RestoreAsync(entry.Item, ShellOwner);
+                        restored.Add(entry.Item.OriginalPath);
                         if (!stopped) InvalidateChangedListings([], entry.OriginalFolder);
                     }
                     else
@@ -182,6 +184,7 @@ public sealed partial class BrowserPane
         }
         finally
         {
+            if (restored.Count > 0) await RecordCreatedFilesAsync("Restore", restored);
             if (removedPaths.Count > 0) ForgetRecycledUndoEntries(removedPaths);
             IsTransferring = false;
             if (!stopped) Render();

@@ -149,7 +149,7 @@ public sealed partial class BrowserPane
             ? new GitDiscoveryResult([], false)
             : GitRepositoryDiscovery.Scan(ReadGitSearchFolders(), token);
         roots.UnionWith(discovery.Roots);
-        roots.UnionWith(knownRoots.Where(Directory.Exists));
+        roots.UnionWith(knownRoots);
         foreach (string folder in openFolders.Distinct(LocalPaths.Comparer))
         {
             token.ThrowIfCancellationRequested();
@@ -172,11 +172,16 @@ public sealed partial class BrowserPane
             string? message = null;
             try
             {
-                if (!Directory.Exists(root))
+                var location = GitRepositoryDiscovery.Inspect(root);
+                if (location != GitLocationState.Present)
                 {
-                    message = "Folder unavailable";
+                    bool missing = location == GitLocationState.Missing;
+                    message = missing ? "Repository missing" : "Unavailable · check access or reconnect drive";
+                    rows.Add(MakeOverviewRow(root, null, message) with { Missing = missing, Unavailable = true });
+                    continue;
                 }
-                else if (IsGitEnabled(root))
+                var approval = GitApprovals.Check(root);
+                if (approval == GitApproval.Approved)
                 {
                     var repository = await OpenEnabledGitAsync(root, token).ConfigureAwait(false);
                     status = await repository.StatusAsync(token).ConfigureAwait(false);
@@ -191,6 +196,7 @@ public sealed partial class BrowserPane
                 {
                     message = "Repository unavailable";
                 }
+                else message = ApprovalNotice(approval);
             }
             catch (Exception error) when (IsFileError(error))
             {
@@ -286,6 +292,10 @@ public sealed partial class BrowserPane
         GitOverviewClose.IsEnabled = !gitWriting && !IsTransferring;
         GitCheckRemotes.IsEnabled = CanUseOverview && overviewRows.Values.Any(row =>
             !hiddenOverviewRoots.Contains(row.Root) && row.Status is { } status && CanFetchOverview(status));
+        int missingCount = overviewRows.Values.Count(row => row.Missing);
+        GitRemoveMissing.Visibility = missingCount == 0 ? Visibility.Collapsed : Visibility.Visible;
+        GitRemoveMissing.IsEnabled = CanUseOverview;
+        GitRemoveMissing.Content = $"Remove missing ({missingCount})";
         GitHiddenButton.IsEnabled = CanUseOverview && hiddenOverviewRoots.Count > 0;
         GitHiddenButton.Content = hiddenOverviewRoots.Count > 0 ? $"Hidden ({hiddenOverviewRoots.Count:N0})" : "Hidden";
         UpdateGitOverviewSelection();
@@ -312,7 +322,9 @@ public sealed partial class BrowserPane
     {
         if (CanUseOverview && sender is FrameworkElement { DataContext: GitRepositoryRow row })
         {
-            SelectGitRepository(row.Root);
+            if (row.Missing) _ = RemoveMissingAsync([row.Root]);
+            else if (row.Unavailable) _ = LoadGitOverviewAsync(checkRemotes: false, manualRefresh: true);
+            else SelectGitRepository(row.Root);
         }
     }
 
@@ -330,8 +342,10 @@ public sealed partial class BrowserPane
     private sealed record GitRepositoryRow(string Root, string Summary, GitStatus? Status, string? SyncLabel,
         string? Error, int Priority)
     {
+        public bool Missing { get; init; }
+        public bool Unavailable { get; init; }
         public string Title => FolderName(Root);
-        public string ReviewLabel => Status is null && Error is null ? "Set up" : "Review";
+        public string ReviewLabel => Missing ? "Remove" : Unavailable ? "Retry" : Status is null && Error is null ? "Set up" : "Review";
         public string Tooltip => Error is null ? Root : $"{Root}\n{Error}";
         public Visibility SyncVisibility => SyncLabel is null ? Visibility.Collapsed : Visibility.Visible;
     }

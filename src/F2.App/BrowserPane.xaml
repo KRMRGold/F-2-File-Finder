@@ -96,10 +96,20 @@
                     ToolTipService.ToolTip="Forward in active column" AutomationProperties.Name="Forward" IsEnabled="False">
                 <FontIcon Glyph="&#xE72A;" FontSize="13" />
             </Button>
-            <Button x:Name="RefreshButton" Grid.Column="2" Style="{StaticResource ToolbarIcon}" Click="Refresh"
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4">
+            <Button x:Name="RefreshButton" Style="{StaticResource ToolbarIcon}" Click="Refresh"
                     ToolTipService.ToolTip="Refresh active column" AutomationProperties.Name="Refresh" IsEnabled="False">
                 <FontIcon Glyph="&#xE72C;" FontSize="13" />
             </Button>
+            <Button x:Name="UndoButton" Style="{StaticResource ToolbarIcon}" Click="UndoClicked"
+                    AutomationProperties.Name="Undo file action" IsEnabled="False">
+                <FontIcon Glyph="&#xE7A7;" FontSize="13" />
+            </Button>
+            <Button x:Name="RedoButton" Style="{StaticResource ToolbarIcon}" Click="RedoClicked"
+                    AutomationProperties.Name="Redo file action" IsEnabled="False">
+                <FontIcon Glyph="&#xE7A6;" FontSize="13" />
+            </Button>
+            </StackPanel>
             <TextBox x:Name="PathBox" Grid.Column="3" Height="27" MinHeight="0" Padding="7,2" FontSize="12"
                      PlaceholderText="Folder path" KeyDown="PathKeyDown" AutomationProperties.Name="Active column folder path" />
             <Button x:Name="NewItemButton" Grid.Column="4" Style="{StaticResource ToolbarIcon}"
@@ -243,7 +253,10 @@
                                ToolTipService.ToolTip="Double-click to open. Drag to copy the original file." />
                         <MediaPlayerElement x:Name="PreviewMedia" Visibility="Collapsed" AutoPlay="False"
                                             AreTransportControlsEnabled="False" Stretch="Uniform"
-                                            DoubleTapped="OpenPreviewDefault" />
+                                            IsHitTestVisible="False" />
+                        <Grid x:Name="MediaDragSurface" Background="Transparent" Visibility="{Binding Visibility, ElementName=PreviewMedia}"
+                              DoubleTapped="OpenPreviewDefault"
+                              ToolTipService.ToolTip="Double-click to open. Drag to copy the original file." />
                         <TextBlock x:Name="PreviewState" IsHitTestVisible="False" HorizontalAlignment="Center" VerticalAlignment="Center"
                                    TextWrapping="Wrap" Margin="8" FontSize="12" />
                     </Grid>
@@ -416,9 +429,16 @@
                             Height="27" MinHeight="0" Padding="7,0" FontSize="12" IsEnabled="False" />
                     <Button x:Name="GitBatchPush" Content="Push selected" Click="PushGitSelection"
                             Height="27" MinHeight="0" Padding="7,0" FontSize="12" IsEnabled="False" />
+                    <Button x:Name="GitLogButton" Content="Batch log" Click="OpenBatchLog"
+                            Height="27" MinHeight="0" Padding="7,0" FontSize="12" IsEnabled="False"
+                            ToolTipService.ToolTip="Review the last 10 batches in this window" />
                     <Button x:Name="GitHiddenButton" Content="Hidden" Click="ShowHiddenGitRepositories"
                             Height="27" MinHeight="0" Padding="7,0" FontSize="12" IsEnabled="False"
                             ToolTipService.ToolTip="Show a hidden repository again" />
+                    <Button x:Name="GitRemoveMissing" Visibility="Collapsed" Click="RemoveMissingGitRepositories"
+                            Height="27" MinHeight="0" Padding="7,0" FontSize="12"
+                            AutomationProperties.Name="Remove missing repositories"
+                            ToolTipService.ToolTip="Review missing repositories before removing their F-2 registrations" />
                     <TextBlock x:Name="GitSelectionCount" FontSize="11" VerticalAlignment="Center" Margin="4,0,0,0"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                 </StackPanel>
@@ -467,9 +487,20 @@
                Visibility="{Binding Visibility, ElementName=GitPanel}"
                DragDelta="ResizeGitPanel" AutomationProperties.Name="Resize Git panel" />
 
-        <TextBlock x:Name="Status" Grid.Row="4" Visibility="Collapsed" Margin="0,4,0,0" TextWrapping="Wrap"
+        <Grid x:Name="StatusRow" Grid.Row="4" Visibility="Collapsed" Margin="0,4,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="Status" TextWrapping="Wrap" VerticalAlignment="Center"
                    AutomationProperties.LiveSetting="Polite"
                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="11" />
+
+            <Button x:Name="NoticeDismiss" Grid.Column="1" Style="{StaticResource ToolbarIcon}" Click="DismissNotice"
+                    AutomationProperties.Name="Dismiss message" ToolTipService.ToolTip="Dismiss">
+                <FontIcon Glyph="&#xE711;" FontSize="11" />
+            </Button>
+        </Grid>
 
         <Canvas Grid.RowSpan="4" IsHitTestVisible="False">
             <Border x:Name="ColumnDropLine" Width="3" CornerRadius="1" Visibility="Collapsed"

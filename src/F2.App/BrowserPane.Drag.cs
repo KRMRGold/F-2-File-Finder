@@ -50,8 +50,19 @@ public sealed partial class BrowserPane
         FinishMarquee();
         suppressTap = false;
         var point = args.GetCurrentPoint(this);
-        if (IsTransferring || navigationRequests.Count > 0 || !point.Properties.IsLeftButtonPressed ||
-            FindDragColumn(args.OriginalSource) is not { } column)
+        if (IsTransferring || navigationRequests.Count > 0 || !point.Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+        if (ReferenceEquals(args.OriginalSource, MediaDragSurface) && previewDragFile is { } media)
+        {
+            fileDrag = new FileDrag(args.Pointer, point.Position, [media.Path], CopyOnly: true)
+            {
+                WindowsItems = Task.FromResult(new WindowsDragItems([media], null))
+            };
+            return;
+        }
+        if (FindDragColumn(args.OriginalSource) is not { } column)
         {
             return;
         }
@@ -116,7 +127,7 @@ public sealed partial class BrowserPane
                 return;
             }
             suppressTap = true;
-            drag.WindowsItems = PrepareWindowsItemsAsync(drag.Sources);
+            drag.WindowsItems ??= PrepareWindowsItemsAsync(drag.Sources);
         }
 
         args.Handled = true;
@@ -127,7 +138,7 @@ public sealed partial class BrowserPane
             await StartWindowsDragAsync(screenPoint, drag.WindowsItems!);
             return;
         }
-        UpdateDrop(FindDrop(args, drag.Sources), point.Position);
+        UpdateDrop(FindDrop(args, drag), point.Position);
     }
 
     private async void DropFiles(object sender, PointerRoutedEventArgs args)
@@ -149,7 +160,7 @@ public sealed partial class BrowserPane
         }
 
         bool dragged = suppressTap;
-        FolderDrop? target = dragged ? FindDrop(args, drag.Sources) : null;
+        FolderDrop? target = dragged ? FindDrop(args, drag) : null;
         FinishDrag();
         if (!dragged)
         {
@@ -179,15 +190,16 @@ public sealed partial class BrowserPane
         }
     }
 
-    private FolderDrop? FindDrop(PointerRoutedEventArgs args, string[] sources)
+    private FolderDrop? FindDrop(PointerRoutedEventArgs args, FileDrag drag)
     {
+        string[] sources = drag.Sources;
         var destination = FindDropFolder(args.GetCurrentPoint(this).Position, args.GetCurrentPoint(null).Position);
         if (destination is null) return null;
 
         string folder = destination.Path;
         bool sameDrive = sources.All(source => LocalPaths.Comparer.Equals(Path.GetPathRoot(source), Path.GetPathRoot(folder)));
         bool shift = ModifierDown(Windows.System.VirtualKey.Shift);
-        bool copy = !shift && (!sameDrive || ModifierDown(Windows.System.VirtualKey.Control));
+        bool copy = drag.CopyOnly || (!shift && (!sameDrive || ModifierDown(Windows.System.VirtualKey.Control)));
         bool valid = sources.All(source => !ContainsPath(source, folder)) &&
             (copy || (sameDrive && sources.Any(source => !LocalPaths.Comparer.Equals(Path.GetDirectoryName(source), folder))));
         return valid ? destination with { Kind = copy ? FileTransferKind.Copy : FileTransferKind.Move } : null;
@@ -273,7 +285,7 @@ public sealed partial class BrowserPane
         DragBadge.Visibility = Visibility.Collapsed;
     }
 
-    private sealed record FileDrag(Pointer Pointer, Point Start, string[] Sources)
+    private sealed record FileDrag(Pointer Pointer, Point Start, string[] Sources, bool CopyOnly = false)
     {
         public Task<WindowsDragItems>? WindowsItems { get; set; }
     }

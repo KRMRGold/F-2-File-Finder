@@ -29,7 +29,7 @@ The last verified installer is v0.18.0 (unsigned); it does not include all the l
 >
 > **Development workflow:** Development State Machine Workflow, initially adopted at **v1.9.2**
 >
-> **Implementation status:** WinUI prototype candidate 0.24.1. See §11 for build and verification results.
+> **Implementation status:** WinUI prototype candidate 0.27.0. See §11 for build and verification results.
 
 ## 1. Purpose
 
@@ -107,7 +107,7 @@ Horizontal columns are the implemented layout. Vertical Miller Columns remain a 
 Current file-browser features include:
 
 - Active-folder and selected-item indicators, a directly editable folder path, per-column Back/Forward and Up, and keyboard navigation.
-- Rename, create, copy, move, and delete local files and folders; restore deleted items from the Windows Recycle Bin and undo supported operations in the current session.
+- Rename, create, copy, move, and delete local files and folders; restore deleted items from the Windows Recycle Bin and undo or redo supported operations in the current session.
 - Search the active folder and its subfolders by name, pin favorite locations, and restore the previous column session.
 - Automatic updates to open and expanded folders and active search results when files change.
 - In-app previews for images, animated GIFs, audio, and video. Playback is paused until requested; media formats depend on Windows codecs.
@@ -137,18 +137,12 @@ Recorded checks include a 10,000-entry directory; comprehensive performance prof
 
 Core horizontal navigation, file operations, editing, previews, search, favorites, automatic session restoration, and Git are implemented. These are remaining improvements, not committed release dates.
 
-### Usability and maintenance
-
-- **Transient status messages.** Automatically clear routine success and recoverable error text after a short timeout. A new notification replaces the previous one and restarts the timeout. Leave no persistent message or reserved notification space when idle; keep actionable errors visible until resolved or dismissed. Verify that older timers cannot clear newer notifications.
-- **Address selection.** On first click into the address bar, select the entire active folder path for copying or replacement. Allow normal cursor placement on subsequent clicks.
-- **Git repository list maintenance.** The overview already reports unavailable repositories. Extend Hide and Forget with removal of individual stale registrations and a confirmed **Remove missing repositories** action. Exclude unavailable repositories from batch operations. Do not discard temporarily disconnected or access-denied repositories automatically; restore availability when paths return. Removal affects only F-2 registration/approval, never repository files, Git history, or pinned folders. A replacement repository requires fresh approval.
-
 ### Possible extensions
 
 - Vertical Miller Columns and more flexible or detachable panes.
 - Named workspaces or saved sessions beyond existing automatic restoration, and customizable keyboard shortcuts.
 - Additional previews, thumbnails, metadata panels, search filters, and custom file icons.
-- ZIP creation/extraction, remote filesystems, cloud-provider integration and native shell context menu integration.
+- Remote filesystems, cloud-provider integration and native shell context menu integration.
 - Broader text-format support, syntax highlighting, language servers, terminal integration beyond launching an external shell, and plugin systems.
 
 Keep additions focused on the existing direct browsing and editing experience.
@@ -288,7 +282,7 @@ These are stage-specific supporting modules, not additional workflow versions or
 
 ### Current state
 
-- **Application candidate 0.24.1** targets Windows 11 x64. The last verified installer is for 0.18.0; a setup for 0.24.1 has not been verified.
+- **Application candidate 0.27.0** targets Windows 11 x64. The unsigned 0.26.0 setup was built and its payload launched. The last full installation test was for 0.18.0.
 - Each column has an inline tree, independent history, and an Up button. The workspace uses shared selection and cancellable reads to populate virtualized WinUI lists.
 - The browser supports local drive paths. Folder links are labeled and can be activated explicitly to open their resolved target as a new browsing root. To edit a linked file, browse to the original.
 - The editor supports multiple buffers and UTF-8 with or without BOM. It wraps lines to fit the resizable pane and prompts before closing a buffer with unsaved changes. Existing LF or CRLF is preserved. Mixed line endings, binary content, and files over the provisional 1 MiB limit are declined. Files without existing line breaks use LF when edited. A save compares Windows file identity and a content fingerprint and stages a same-directory replacement. A concurrent rename in the interval between the final check and replacement remains a limitation.
@@ -319,7 +313,15 @@ dotnet run --project .\src\F2.App\F2.App.csproj
 dotnet run --project .\tests\F2.Checks\F2.Checks.csproj
 ~~~
 
-Use the folder button or enter a full local path to browse in the active column. Right-click a folder and choose **Pin this folder**, or use the toolbar pin button to pin the active folder. Click a folder in the **Pinned folders** menu to open it in a new column. Pins are saved for the Windows user across launches. Use **Open folder in new column** to choose a folder and open it to the right of the active column. Use **+** to create an empty file or folder in the active column, or right-click empty space in the destination column and choose **New file** or **New folder**. Single-click a folder to expand it inline or double-click it to open a column to its right. Use the **Up** arrow in a column header to browse its parent in place. Drag items to a folder row or destination column. To copy or cut, select items and use **Ctrl+C** or **Ctrl+X**, then open or click the destination column and press **Ctrl+V**. Right-click for file actions. Press **Ctrl+Shift+N** to create a folder, **F2** to rename, or **Delete** to send the selection to the Recycle Bin. Press **Ctrl+Z** in the browser to undo a move, rename, copy, new file, new empty folder, or recoverable deletion during the current session. Close any affected editor tabs before deleting. Enter or double-click opens supported text files in the editor, launches executables, and opens other files with their Windows association. Right-click a file for **Open with…** or **Open in default app**. Right-click a folder or blank column space to open that folder in File Explorer or a terminal. The file menu can open Terminal or Git Bash in the containing folder. The folder menu can open Git Bash directly in that folder when Git for Windows is installed. Ctrl+S saves the highlighted tab.
+Click the address bar once to select the path. Click again to position the caret. Routine browser messages clear after four seconds. New messages restart the timer. Progress stays visible during the operation and actionable warnings have a dismiss button.
+
+In the Git overview, use **Remove** on an individual missing row or **Remove missing** to review all missing paths, including hidden entries. Confirming removes their F-2 registrations and approvals. Repository files, history and pinned folders stay intact. F-2 rechecks each path before removal. Disconnected or inaccessible locations can be retried. Missing and unavailable rows are excluded from batch sync. Use **Refresh** after reconnecting a drive. Replacement repositories require fresh approval.
+
+Use the folder button or enter a full local path to browse in the active column. Right-click a folder and choose **Pin this folder**, or use the toolbar pin button to pin the active folder. Click a folder in the **Pinned folders** menu to open it in a new column. Pins are saved for the Windows user across launches. Use **Open folder in new column** to choose a folder and open it to the right of the active column. Use **+** to create an empty file or folder in the active column, or right-click empty space in the destination column and choose **New file** or **New folder**. Single-click a folder to expand it inline or double-click it to open a column to its right. Use the **Up** arrow in a column header to browse its parent in place. Drag items to a folder row or destination column. To copy or cut, select items and use **Ctrl+C** or **Ctrl+X**, then open or click the destination column and press **Ctrl+V**. Right-click for file actions. Press **Ctrl+Shift+N** to create a folder, **F2** to rename, or **Delete** to send the selection to the Recycle Bin. Use the toolbar’s **Undo** and **Redo** buttons or press **Ctrl+Z** and **Ctrl+Y** in the browser. History covers moves, renames, copies, creation, ZIP operations, shortcuts, recoverable deletes and restores in the current session. A new file action clears Redo. History uses the Windows Recycle Bin and checks for changes before removing created or restored items. Emptying the bin makes those entries unavailable. The editor has separate text history.
+
+Right-click an item for **Properties** or **Create shortcut**. **Compress to ZIP** packs the selection beside its first item. Right-click a ZIP and choose **Extract to folder** to unpack it beside the archive. Existing names get a numbered suffix. Extraction supports up to 100,000 entries, 128 path components and 16 GiB of expanded data.
+
+Close any affected editor tabs before deleting. Enter or double-click opens supported text files in the editor, launches executables, and opens other files with their Windows association. Right-click a file for **Open with…** or **Open in default app**. Right-click a folder or blank column space to open that folder in File Explorer or a terminal. The file menu can open Terminal or Git Bash in the containing folder. The folder menu can open Git Bash directly in that folder when Git for Windows is installed. Ctrl+S saves the highlighted tab.
 
 File rows show **↓** for incoming changes, **↑** for outgoing changes, **M** for modified, **?** for untracked, **S** for staged, and **!** for conflicts. A folder gets a single dot when it contains affected files, including while collapsed. Hover over a marked row for details. The arrows use the latest fetched Git information.
 
@@ -329,19 +331,37 @@ Use the **Recycle Bin** toolbar button to show or close the column. It shows del
 
 Click **Git** in the toolbar to see remembered repositories and repositories found in the open columns or pinned folders. Click a folder column while Git is open to follow that column’s repository. This also works inside a repository’s subfolders. A manual repository selection stays active until you select a column again, including the current column. Use **Repositories** to return to the overview and **×** to close Git. Use **Scan folder…** to find repositories under a projects folder. F-2 remembers the scan locations and shows pending work first. Use **Filter repositories** to narrow the list by name, path, branch, or status. Double-click a repository name to open its folder in a column. The refresh button updates local status. **Check remotes** fetches tracked remotes for enabled repositories so incoming counts can catch up. The overview stays idle between checks. Scans skip directory links and report when a location is too large or partly inaccessible. Use **Pull** or **Push** beside a repository when a direct sync is available, or **Review** for diffs, staging, commits, and diverged branches.
 
-In the repository overview, check individual repositories or choose **Select shown** to select all results of the current filter. **Pull selected** fetches and fast-forwards clean tracked branches. **Push selected** sends reviewed outgoing commits to their tracked branches. One confirmation lists each repository and its intended operation. The results show succeeded, skipped, and failed repositories. **Check remotes** updates remote tracking information when you want to review incoming changes first.
+In the repository overview, check individual repositories or choose **Select shown** to select all results of the current filter. **Pull selected** fetches and fast-forwards clean tracked branches. **Push selected** sends reviewed outgoing commits to their tracked branches. One confirmation lists each repository and its intended operation. Open **Batch log** to revisit the last ten runs in this window. Failures and skips appear first with reasons, including unavailable entries in a mixed selection. Choose **Only skipped and failed** to hide successes. Closing the window clears the log. **Check remotes** updates remote tracking information when you want to review incoming changes first.
 
 Choose **Hide** to remove a repository from the overview and its batch actions. Open **Hidden** and select the repository to show it again. Hidden repositories remain available through the folder columns.
 
-New repositories show an **Enable Git** option inside **Set up**. F-2 remembers approval across launches. Use the detail view’s repository selector to browse to a repository or follow the active column. **Forget this repository** removes its saved approval. Git writes commits with the identity configured in Git. **Changes** shows collapsible Conflicts, Staged, and Unstaged groups. Each row has its own action. A file with both staged and unstaged edits appears in both groups. The commit button shows how many staged files will be included. Stage resolved conflicts individually before using **Stage all**. Enter a message to commit the staged changes. **Outgoing** and **Incoming** show filenames changed by commits on either side of the tracked branch. In **Sync**, **Fetch** updates the comparison and **Pull** fast-forwards a clean working tree. When both branches have new commits, **Merge incoming** merges the tracked branch into a clean working tree and pauses before committing. Use **Sync → Pull with rebase** to replay local commits onto the already fetched upstream. After resolving and staging conflicts, choose **Continue rebase** or use **Sync → Abort rebase**. Pull, merge, rebase, and push show a summary before they start. **Push** sends the reviewed commit position to the tracked branch. Git for Windows must be installed. Remote authentication uses the existing Git configuration.
+New repositories show an **Enable Git** option inside **Set up**. F-2 remembers approval across launches. If the .git file or directory is replaced, review it before enabling Git again. For a temporary read error, retry after restoring access. Use the detail view’s repository selector to browse to a repository or follow the active column. **Forget this repository** removes its saved approval. Git writes commits with the identity configured in Git. **Changes** shows collapsible Conflicts, Staged, and Unstaged groups. Each row has its own action. A file with both staged and unstaged edits appears in both groups. The commit button shows how many staged files will be included. Stage resolved conflicts individually before using **Stage all**. Enter a message to commit the staged changes. **Outgoing** and **Incoming** show filenames changed by commits on either side of the tracked branch. In **Sync**, **Fetch** updates the comparison and **Pull** fast-forwards a clean working tree. When both branches have new commits, **Merge incoming** merges the tracked branch into a clean working tree and pauses before committing. Use **Sync → Pull with rebase** to replay local commits onto the already fetched upstream. After resolving and staging conflicts, choose **Continue rebase** or use **Sync → Abort rebase**. Pull, merge, rebase, and push show a summary before they start. **Push** sends the reviewed commit position to the tracked branch. Git for Windows must be installed. Remote authentication uses the existing Git configuration.
 
 Press **Ctrl+F** or click the toolbar search button to search the active folder and its subfolders by name. Results show their paths relative to that folder. Press **Esc** to return to the tree. Open and expanded folders refresh automatically when their contents change, and active search results also update.
 
-Scroll over the preview to browse images, animated GIFs, video, and audio in the current folder. Click **Play** beside the preview to start audio or video. Use the **Open with…** button or preview context menu to choose another app. Available formats depend on Windows codecs. Drag the image or the preview filename to copy the original file to another app. The × beside **Hide** closes the active editor tab. Git refresh reports progress and the last successful refresh time.
+Scroll over the preview to browse images, animated GIFs, video, and audio in the current folder. Click **Play** beside the preview to start audio or video. Use the **Open with…** button or preview context menu to choose another app. Available formats depend on Windows codecs. Drag the image, video frame or preview filename to copy the original file to another app. The × beside **Hide** closes the active editor tab. Git refresh reports progress and the last successful refresh time.
 
 Select a file in **Changes**, **Staged**, **Incoming**, or **Outgoing** to see its read-only patch in the editor pane. **Changes** compares the saved working file with the index, and **Staged** shows what will go into the next commit. Changed images can show Before and After side by side. Close the preview to return to any open editor tabs. Drag the gap above Git or the image preview to resize the panel vertically. Double-click the image in the browser preview to open it in the Windows default app.
 
 Conflicted files appear first in **Changes**. Double-click one or select **Resolve in editor**. Use **Next conflict** to jump between blocks or edit the text directly. **Keep top**, **Keep bottom**, and **Keep both** open a preview where you can compare the replacement text. **Apply to editor** updates the open buffer. Use **Save and stage** after clearing the markers to write the resolution and stage it, then **Commit merge** when all conflicts have been staged. For a binary file or deletion you have resolved in the working tree, right-click the file and choose **Stage working resolution**.
+
+### Verification for 0.27.0
+
+- Windows x64 Debug build passed with zero warnings and errors. All 131 checks passed, including saved approvals, replacement metadata, locked records, mixed batch results, filtering and retention.
+- A previously approved repository showed **Review** on a fresh launch. A push selection with no outgoing commits skipped locally. The batch log reopened with its reason and the issues filter worked. No network sync was run. The original intermittent setup prompt was not reproduced.
+
+### Verification for 0.26.0
+
+- Windows x64 Debug built with zero warnings or errors. All 123 standard checks passed, including missing Git folders, absent markers, returning worktrees and invalid paths.
+- Verified first-click address selection, second-click caret placement and repeated clipboard notifications clearing without leaving a status row. Delete → Undo → Redo → Undo restored a disposable file with the same SHA-256 after each restore.
+- A disposable Git marker disappeared and returned on refresh. Batch Pull and Push were disabled for the missing selection. Both removal dialogs were canceled to preserve registrations. Actual approval removal, disconnected drives and access-denied cases remain unverified in the UI.
+- The self-contained Release payload launched and the NSIS setup checksum matched. Installation and uninstallation were not run. External MP4 drop testing remains blocked because Windows UI automation rejected a drag ending over the separate receiver window.
+
+### Verification for 0.25.2
+
+- Windows x64 Debug built with zero warnings and errors. All 118 checks passed, including ZIP round trips, collision handling, download markers, blocked parent paths, cleanup and Windows shortcut targets.
+- Verified toolbar Undo and Redo on a rename, the file menu and native Properties dialog. Dragging an MP4 frame onto a folder in F-2 produced a copy with the same SHA-256 hash. The initial native drag attempt in 0.25.1 produced no copy, so video now uses the file-row drag path.
+- External video drops, Recycle Bin history replay and the installer were not tested on this build.
 
 ### Verification for 0.24.1
 

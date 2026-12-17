@@ -78,7 +78,7 @@ public static class FileEdits
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool CreateDirectory(string path, nint securityAttributes);
 
-    private static void ValidateName(string name)
+    internal static void ValidateName(string name)
     {
         string deviceName = name.Split('.')[0].TrimEnd().ToUpperInvariant();
         bool reserved = deviceName is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$" ||

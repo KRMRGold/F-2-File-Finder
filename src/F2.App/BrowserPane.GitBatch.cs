@@ -7,6 +7,7 @@ namespace F2.App;
 public sealed partial class BrowserPane
 {
     private bool confirmingOverviewSync;
+    private readonly GitBatchLog batchLog = new();
 
     private void GitOverviewSelectionChanged(object sender, SelectionChangedEventArgs args) =>
         UpdateGitOverviewSelection();
@@ -18,7 +19,9 @@ public sealed partial class BrowserPane
         bool ready = CanUseOverview && !confirmingOverviewSync;
         GitSelectShown.Content = count > 0 && count == GitOverviewList.Items.Count ? "Clear selection" : "Select shown";
         GitSelectShown.IsEnabled = ready && GitOverviewList.Items.Count > 0;
-        GitBatchPull.IsEnabled = GitBatchPush.IsEnabled = ready && count > 0;
+        GitBatchPull.IsEnabled = GitBatchPush.IsEnabled = ready &&
+            GitOverviewList.SelectedItems.OfType<GitRepositoryRow>().Any(row => !row.Unavailable);
+        GitLogButton.IsEnabled = ready && batchLog.Reports.Count > 0;
         GitSelectionCount.Text = count > 0 ? $"{count:N0} selected" : "";
     }
 
@@ -70,7 +73,9 @@ public sealed partial class BrowserPane
         {
             if (!plan.Any(item => item.SkipReason is null))
             {
-                await ShowOverviewSyncResultsAsync(action, plan.Select(item => item.Skip(item.SkipReason!)).ToArray());
+                var skipped = plan.Select(item => item.Skip(item.SkipReason!)).ToArray();
+                if (batch) await RecordBatchAsync(action, skipped);
+                else GitOverviewNote.Text = skipped[0].Message;
                 return;
             }
 
@@ -95,7 +100,7 @@ public sealed partial class BrowserPane
                 return;
             }
 
-            var results = new List<OverviewSyncResult>(plan.Length);
+            var results = new List<GitBatchResult>(plan.Length);
             gitWriting = IsTransferring = true;
             UpdateGitOverviewButtons();
             Render();
@@ -129,7 +134,7 @@ public sealed partial class BrowserPane
                 if (!stopped)
                 {
                     UpdateGitPathBadges();
-                    overviewNote = batch ? SummarizeOverviewSync(action, results) : results.FirstOrDefault()?.Message ?? overviewNote;
+                    overviewNote = batch ? new GitBatchReport(action, DateTime.Now, results).Summary : results.FirstOrDefault()?.Message ?? overviewNote;
                     RenderGitOverview();
                     Render();
                 }
@@ -137,7 +142,7 @@ public sealed partial class BrowserPane
 
             if (batch && !stopped)
             {
-                await ShowOverviewSyncResultsAsync(action, results);
+                await RecordBatchAsync(action, results);
             }
         }
         finally
@@ -149,16 +154,16 @@ public sealed partial class BrowserPane
 
     private static OverviewSyncPlan MakeOverviewSyncPlan(GitRepositoryRow row, GitSyncDirection direction)
     {
-        string? skip = row.Error is not null ? "Refresh this repository or open Review." :
+        string? skip = row.Error is not null ? $"{row.Error} Refresh or open Review." :
             row.Status is { } status ? status.SyncSkipReason(direction) : "Enable Git for this repository first.";
         return new OverviewSyncPlan(row, direction, skip);
     }
 
-    private async Task<OverviewSyncResult> ExecuteOverviewSyncAsync(OverviewSyncPlan item, GitSyncDirection direction)
+    private async Task<GitBatchResult> ExecuteOverviewSyncAsync(OverviewSyncPlan item, GitSyncDirection direction)
     {
         GitRepositoryRow row = item.Row;
         bool pull = direction == GitSyncDirection.Pull;
-        OverviewSyncResult result;
+        GitBatchResult result;
         try
         {
             string? skip = await Task.Run(async () =>
@@ -168,12 +173,12 @@ public sealed partial class BrowserPane
                 return await repo.SyncReviewedAsync(row.Status!, direction).ConfigureAwait(false);
             });
             result = skip is null
-                ? new OverviewSyncResult(row.Root, OverviewSyncState.Succeeded, $"{(pull ? "Pulled" : "Pushed")} {row.Title}.")
+                ? new GitBatchResult(row.Root, GitBatchState.Succeeded, $"{(pull ? "Pulled" : "Pushed")} {row.Title}.")
                 : item.Skip(skip);
         }
         catch (Exception error) when (IsFileError(error))
         {
-            result = new OverviewSyncResult(row.Root, OverviewSyncState.Failed, error.Message);
+            result = new GitBatchResult(row.Root, GitBatchState.Failed, error.Message);
         }
 
         if (stopped) return result;
@@ -184,13 +189,13 @@ public sealed partial class BrowserPane
             ? MakeOverviewRow(row.Root, refreshed.Status, refreshed.Error)
             : MakeOverviewRow(row.Root, null, "Repository unavailable");
 
-        if (pull && result.State != OverviewSyncState.Skipped)
+        if (pull && result.State != GitBatchState.Skipped)
         {
             foreach (string path in listings.Keys.Where(path => ContainsPath(row.Root, path)).ToArray())
             {
                 InvalidateListing(path);
             }
-            if (result.State == OverviewSyncState.Succeeded && refreshed.Status?.Head == row.Status!.Head)
+            if (result.State == GitBatchState.Succeeded && refreshed.Status?.Head == row.Status!.Head)
             {
                 result = result with { Message = $"{row.Title} was already up to date." };
             }
@@ -202,14 +207,42 @@ public sealed partial class BrowserPane
         return result;
     }
 
-    private async Task ShowOverviewSyncResultsAsync(string action, IReadOnlyList<OverviewSyncResult> results)
+    private async Task RecordBatchAsync(string action, IReadOnlyList<GitBatchResult> results)
     {
-        string entries = string.Join("\n\n", results.Select(result => $"{result.State} · {result.Root}\n{result.Message}"));
+        batchLog.Add(action, results);
+        overviewNote = GitOverviewNote.Text = batchLog.Reports[0].Summary;
+        await ShowBatchLogAsync();
+    }
+
+    private async void OpenBatchLog(object sender, RoutedEventArgs args)
+    {
+        if (CanUseOverview && !confirmingOverviewSync && batchLog.Reports.Count > 0)
+            await ShowBatchLogAsync();
+    }
+
+    private async Task ShowBatchLogAsync()
+    {
+        var reports = batchLog.Reports;
+        var picker = new ComboBox
+        {
+            ItemsSource = reports.Select(r => $"{r.Finished:G} · {r.Action} ({r.Results.Count})").ToArray(),
+            SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
+        var issues = new CheckBox { Content = "Only skipped and failed" };
+        var text = ScrollableGitText(reports[0].Describe(false));
+        void Refresh()
+        {
+            if (picker.SelectedIndex < 0) return;
+            ((TextBlock)text.Content).Text = reports[picker.SelectedIndex].Describe(issues.IsChecked == true);
+            text.ChangeView(null, 0, null, true);
+        }
+        picker.SelectionChanged += (_, _) => Refresh();
+        issues.Click += (_, _) => Refresh();
         await new ContentDialog
         {
             XamlRoot = XamlRoot,
-            Title = $"{action} results",
-            Content = ScrollableGitText($"{SummarizeOverviewSync(action, results)}\n\n{entries}"),
+            Title = "Batch log",
+            Content = new StackPanel { Spacing = 6, Children = { picker, issues, text } },
             CloseButtonText = "Close",
         }.ShowAsync();
     }
@@ -219,15 +252,6 @@ public sealed partial class BrowserPane
         MaxHeight = 320,
         Content = new TextBlock { Text = value, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true },
     };
-
-    private static string SummarizeOverviewSync(string action, IReadOnlyList<OverviewSyncResult> results) =>
-        $"{action} finished. {results.Count(result => result.State == OverviewSyncState.Succeeded):N0} succeeded, " +
-        $"{results.Count(result => result.State == OverviewSyncState.Skipped):N0} skipped, " +
-        $"{results.Count(result => result.State == OverviewSyncState.Failed):N0} failed.";
-
-    private enum OverviewSyncState { Succeeded, Skipped, Failed }
-
-    private sealed record OverviewSyncResult(string Root, OverviewSyncState State, string Message);
 
     private sealed record OverviewSyncPlan(GitRepositoryRow Row, GitSyncDirection Direction, string? SkipReason)
     {
@@ -243,6 +267,6 @@ public sealed partial class BrowserPane
             }
         }
 
-        public OverviewSyncResult Skip(string reason) => new(Row.Root, OverviewSyncState.Skipped, reason);
+        public GitBatchResult Skip(string reason) => new(Row.Root, GitBatchState.Skipped, reason);
     }
 }

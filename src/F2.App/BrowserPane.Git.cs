@@ -168,7 +168,9 @@ public sealed partial class BrowserPane
             token.ThrowIfCancellationRequested();
             root = GitRepository.FindWorkingTreeRoot(folder);
             if (root is null) return new GitBrowserState(null, null, null, null, null);
-            if (!IsGitEnabled(root)) return new GitBrowserState(root, null, null, null, root);
+            var approval = GitApprovals.Check(root);
+            if (approval != GitApproval.Approved)
+                return new GitBrowserState(root, null, null, ApprovalNotice(approval), root);
             if (current is not null && LocalPaths.Comparer.Equals(current.Root, root)) return current;
 
             var repository = await OpenEnabledGitAsync(root, token).ConfigureAwait(false);
@@ -215,7 +217,12 @@ public sealed partial class BrowserPane
         {
             try
             {
-                await Task.Run(() => RememberGitRepository(root));
+                await Task.Run(() => GitApprovals.Remember(root));
+                // Returning to the overview can cancel the status read below.
+                // Never leave the previous Set up row cached after approval.
+                overviewRows[root] = MakeOverviewRow(root, null, "Approved · refresh status");
+                pendingGitRoot = null;
+                GitEnable.Visibility = Visibility.Collapsed;
                 UpdateGitFolder(GitLocation, force: true);
             }
             catch (Exception error) when (IsFileError(error))

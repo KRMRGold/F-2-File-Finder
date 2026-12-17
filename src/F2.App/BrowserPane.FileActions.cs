@@ -62,6 +62,7 @@ public sealed partial class BrowserPane
             bool canChange = selection.Length > 0 && selection.All(item => !item.IsLink);
             menu.Items.Add(FileCommand("Open", "\uE8E5", "Enter", async () => await ActivateAsync(row.Entry, column.Navigation)));
             AddOpenCommands(menu, row.Entry);
+            AddOutputCommands(menu, selection, canChange);
             menu.Items.Add(new MenuFlyoutSeparator());
             menu.Items.Add(FileCommand("Cut", "\uE8C6", "Ctrl+X", () => StageSelection(FileTransferKind.Move), canChange));
             menu.Items.Add(FileCommand("Copy", "\uE8C8", "Ctrl+C", () => StageSelection(FileTransferKind.Copy), canChange));
@@ -74,6 +75,7 @@ public sealed partial class BrowserPane
             menu.Items.Add(FileCommand("Rename", "\uE8AC", "F2", async () => await RenameAsync(row.Entry),
                 canChange && selection.Length == 1));
             menu.Items.Add(FileCommand("Delete", "\uE74D", "Delete", async () => await DeleteAsync(selection), canChange));
+            if (!row.Entry.IsLink) AddProperties(menu, row.Entry.Path);
         }
         else
         {
@@ -89,8 +91,11 @@ public sealed partial class BrowserPane
             {
                 menu.Items.Add(FileCommand($"Undo {step.Action.ToLowerInvariant()}", "\uE7A7", "Ctrl+Z", async () => await UndoAsync()));
             }
+            if (redo.TryPeek(out UndoStep? next))
+                menu.Items.Add(FileCommand($"Redo {next.Action.ToLowerInvariant()}", "\uE7A6", "Ctrl+Y", async () => await UndoAsync(true)));
             menu.Items.Add(new MenuFlyoutSeparator());
             AddFolderOpenCommands(menu, column.Navigation.Path);
+            AddProperties(menu, column.Navigation.Path);
         }
 
         args.Handled = true;
@@ -175,15 +180,7 @@ public sealed partial class BrowserPane
         return ShowNameDialogAsync(title, "Create", defaultName, title.Length, async name =>
         {
             string path = await Task.Run(() => folder ? FileEdits.CreateFolder(parent, name) : FileEdits.CreateFile(parent, name));
-            if (folder)
-            {
-                LocalFileIdentity? identity = await Task.Run(() => ReadUndoIdentity(path));
-                undo.Push(new UndoStep(title, new Queue<UndoItem>([new UndoItem(path, Identity: identity)])));
-            }
-            else
-            {
-                await RecordCreatedFilesAsync(title, [path]);
-            }
+            await RecordCreatedFilesAsync(title, [path]);
             navigation.UpdateSelection([path], navigation.Selected.ToArray());
             navigation.Focus(path);
             InvalidateChangedListings([], parent);
@@ -262,12 +259,12 @@ public sealed partial class BrowserPane
         string[] sources = entries.Select(entry => entry.Path).ToArray();
         if (IsEditorBusy?.Invoke() == true || HasOpenDocuments?.Invoke(sources) == true)
         {
-            ShowNotice("Close the affected editor tabs before deleting.");
+            ShowNotice("Close the affected editor tabs before deleting.", actionable: true);
             return;
         }
 
         IsTransferring = true;
-        ShowNotice("Deleting…");
+        ShowNotice("Deleting…", progress: true);
         try
         {
             RecycleResult result = await RecycleBin.SendAsync(sources, ShellOwner);
@@ -282,7 +279,7 @@ public sealed partial class BrowserPane
             }
             if (restore.Count > 0)
             {
-                undo.Push(new UndoStep("Delete", restore));
+                RecordStep(new UndoStep("Delete", restore));
             }
             InvalidateChangedListings(result.Completed.Select(item => item.OriginalPath).ToArray());
             UpdateAddress();
@@ -292,7 +289,7 @@ public sealed partial class BrowserPane
             {
                 summary += " Press Ctrl+Z to restore.";
             }
-            notice = result.Error is null ? summary : count == 0 ? result.Error : $"{summary} {result.Error}";
+            SetNotice(result.Error is null ? summary : count == 0 ? result.Error : $"{summary} {result.Error}", actionable: result.Error is not null);
         }
         catch (Exception error) when (IsFileError(error))
         {

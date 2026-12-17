@@ -31,7 +31,7 @@ public sealed partial class BrowserPane
             string[] sources = entries.Select(entry => entry.Path).ToArray();
             uint sequence = WindowsFileClipboard.Write(ShellOwner, sources, kind);
             fileClipboard = new FileClipboard(kind, sources, sequence);
-            notice = null;
+            notice = ClipboardHint;
             Render();
         }
         catch (IOException error)
@@ -149,6 +149,10 @@ public sealed partial class BrowserPane
                     args.Handled = true;
                     await PasteAsync(active.Path);
                     break;
+                case VirtualKey.Y when !args.KeyStatus.WasKeyDown:
+                    args.Handled = true;
+                    await UndoAsync(true);
+                    break;
                 case VirtualKey.Z when !args.KeyStatus.WasKeyDown:
                     args.Handled = true;
                     await UndoAsync();
@@ -185,7 +189,7 @@ public sealed partial class BrowserPane
         }
 
         IsTransferring = true;
-        ShowNotice(move ? "Moving…" : "Copying…");
+        ShowNotice(move ? "Moving…" : "Copying…", progress: true);
         try
         {
             FileTransferResult result;
@@ -234,7 +238,7 @@ public sealed partial class BrowserPane
             string verb = move ? "Moved" : "Copied";
             string summary = count == 0 ? $"No items {verb.ToLowerInvariant()}."
                 : $"{verb} {count:N0} {(count == 1 ? "item" : "items")}.";
-            notice = result.Error is null ? summary : $"{summary} {result.Error}";
+            SetNotice(result.Error is null ? summary : $"{summary} {result.Error}", actionable: result.Error is not null);
         }
         catch (Exception error) when (IsFileError(error))
         {

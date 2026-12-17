@@ -270,6 +270,45 @@ try
     Check(!File.Exists(draftPath) && await File.ReadAllTextAsync(draft.Path) == "unsaved while moving",
         "Saving an open document after its folder moves writes to the new path");
 
+    var log = new GitBatchLog();
+    var outcomes = new List<GitBatchResult>
+    {
+        new("one", GitBatchState.Succeeded, "Pulled one."),
+        new("two", GitBatchState.Skipped, "Repository missing"),
+        new("three", GitBatchState.Failed, "Fetch failed"),
+    };
+    log.Add("Pull", outcomes);
+    outcomes.Clear();
+    var report = log.Reports.Single();
+    var problems = report.Describe(true);
+    Check(report.Summary == "Pull finished. 1 succeeded, 1 skipped, 1 failed." &&
+        problems.Contains("Repository missing") && problems.Contains("Fetch failed") &&
+        problems.IndexOf("Fetch failed") < problems.IndexOf("Repository missing") &&
+        !problems.Contains("Pulled one.") && report.Describe(false).Contains("Pulled one."),
+        "Batch log preserves counts, shows failures first and filters successes");
+    for (int i = 0; i < 11; i++) log.Add("Push", [new($"repo{i}", GitBatchState.Skipped, "No outgoing commits")]);
+    Check(log.Reports.Count == 10 && log.Reports[0].Results.Single().Root == "repo10" &&
+        log.Reports[^1].Results.Single().Root == "repo1", "Batch log retains the ten latest runs including all-skipped batches");
+
+    string approvals = Path.Combine(root, "approvals");
+    string project = Directory.CreateDirectory(Path.Combine(root, "approval-project")).FullName;
+    string markerPath = Directory.CreateDirectory(Path.Combine(project, ".git")).FullName;
+    var store = new GitApprovalStore(approvals);
+    Check(store.Check(project) == GitApproval.New, "New repositories require approval");
+    store.Remember(project);
+    File.WriteAllText(Path.Combine(markerPath, "FETCH_HEAD"), "changed");
+    var reopened = new GitApprovalStore(approvals);
+    Check(reopened.Check(project.ToUpperInvariant() + "\\") == GitApproval.Approved,
+        "Reopening with changed path casing or a trailing separator preserves Git approval after a fetch");
+    using (File.Open(store.RecordPath(project), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        Expect<IOException>(() => reopened.Check(project), "Locked approvals surface a read error instead of requiring setup");
+    Check(reopened.Check(project) == GitApproval.Approved, "Approval recovers after a temporary lock");
+    Directory.Move(markerPath, markerPath + "-old");
+    Directory.CreateDirectory(markerPath);
+    Check(reopened.Check(project) == GitApproval.Replaced, "Replacement metadata never inherits approval");
+    File.WriteAllText(store.RecordPath(project), "{");
+    Check(store.Check(project) == GitApproval.Invalid, "Corrupt approval is distinguished from an unknown repository");
+
     string gitRoot = Path.Combine(root, "status");
     var gitPaths = new GitPathStatus();
     gitPaths.Add(gitRoot, new GitStatus("main", "origin/main", 1, 1, "fixture",
@@ -293,6 +332,19 @@ try
     Directory.CreateDirectory(Path.Combine(secondRepo, ".git"));
     string nestedRepo = Directory.CreateDirectory(Path.Combine(firstRepo, "nested")).FullName;
     File.WriteAllText(Path.Combine(nestedRepo, ".git"), "gitdir: disposable-test-marker");
+    Check(GitRepositoryDiscovery.Inspect(firstRepo) == GitLocationState.Present,
+        "Cleanup protects repositories with a Git marker");
+    string returning = Path.Combine(root, "returning");
+    Check(GitRepositoryDiscovery.Inspect(returning) == GitLocationState.Missing,
+        "Cleanup recognizes a missing folder on an accessible drive");
+    Directory.CreateDirectory(returning);
+    Check(GitRepositoryDiscovery.Inspect(returning) == GitLocationState.Missing,
+        "Cleanup recognizes a folder without Git metadata");
+    File.WriteAllText(Path.Combine(returning, ".git"), "gitdir: ../worktree");
+    Check(GitRepositoryDiscovery.Inspect(returning) == GitLocationState.Present,
+        "A returning worktree with a Git file is protected on recheck");
+    Check(GitRepositoryDiscovery.Inspect("invalid") == GitLocationState.Unavailable,
+        "An invalid location is never classified as missing");
     var discovered = GitRepositoryDiscovery.Scan([projects, firstRepo]);
     Check(!discovered.Incomplete && discovered.Roots.ToHashSet(LocalPaths.Comparer).SetEquals([firstRepo, secondRepo, nestedRepo]),
         "Git discovery finds directory and file markers, skips Git metadata, and deduplicates overlapping locations");
@@ -528,6 +580,39 @@ try
     await ExpectAsync<DocumentConflictException>(replaced.SaveAsync, "External replacement is detected even when bytes match");
     File.Delete(note);
     await ExpectAsync<DocumentConflictException>(replaced.SaveAsync, "Saving a removed file preserves the buffer and reports a conflict");
+
+    string zipWork = FileEdits.CreateFolder(root, "outputs");
+    string folder = FileEdits.CreateFolder(zipWork, "docs");
+    string sample = FileEdits.CreateFile(folder, "note.txt");
+    File.WriteAllText(sample, "test");
+    FileEdits.CreateFolder(folder, "empty");
+    string extraSource = FileEdits.CreateFile(zipWork, "extra.txt");
+    string archive = FileOutputs.Compress([folder, sample, extraSource]);
+    Check(FileOutputs.Compress([folder, extraSource]) != archive, "ZIP creation preserves previous archives");
+    File.WriteAllText(archive + ":Zone.Identifier", "[ZoneTransfer]\r\nZoneId=3\r\n");
+    string expanded = FileOutputs.Extract(archive);
+    string unpacked = Path.Combine(expanded, "docs", "note.txt");
+    Check(File.ReadAllText(unpacked) == "test" && Directory.Exists(Path.Combine(expanded, "docs", "empty"))
+        && File.Exists(Path.Combine(expanded, "extra.txt")) && !File.Exists(Path.Combine(expanded, "note.txt")),
+        "ZIP round trip preserves nested items, empty folders and independent files");
+    Check(File.ReadAllText(unpacked + ":Zone.Identifier").Contains("ZoneId=3"), "Extraction keeps download provenance");
+    Check(FileOutputs.Extract(archive) != expanded, "Repeated extraction leaves previous files alone");
+    string malformed = Path.Combine(zipWork, "unsafe.zip");
+    using (var zip = System.IO.Compression.ZipFile.Open(malformed, System.IO.Compression.ZipArchiveMode.Create))
+    {
+        zip.CreateEntry("valid.txt");
+        zip.CreateEntry("../../escape.txt");
+    }
+    Expect<IOException>(() => FileOutputs.Extract(malformed), "Extraction refuses parent paths");
+    Check(!File.Exists(Path.Combine(zipWork, "escape.txt")) && !Directory.Exists(Path.Combine(zipWork, "unsafe"))
+        && !Directory.EnumerateDirectories(zipWork, ".f2-output-*").Any(), "Failed extraction leaves no output");
+    if (OperatingSystem.IsWindows())
+    {
+        string shortcut = FileOutputs.Shortcut(sample);
+        dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
+        Check(LocalPaths.Comparer.Equals((string)shell.CreateShortcut(shortcut).TargetPath, sample),
+            "Windows shortcut points to the selected file");
+    }
     Check(!File.Exists(note) && replaced.IsDirty, "A removed file is left removed");
     Check(!Directory.EnumerateFiles(leaf, ".f2-*.tmp").Any(), "Save leaves no temporary files");
 

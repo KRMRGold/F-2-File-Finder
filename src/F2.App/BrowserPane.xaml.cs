@@ -16,7 +16,54 @@ public sealed partial class BrowserPane : UserControl
     private readonly Dictionary<ColumnNavigation, FolderColumn> panes = [];
     private readonly List<FolderRequest> navigationRequests = [];
     private readonly DispatcherQueueTimer renderTimer;
-    private string? notice;
+    private DispatcherQueueTimer? noticeTimer;
+    private string? noticeText;
+    private bool noticeActionable;
+    private bool selectPathOnClick = true;
+
+    private string? notice
+    {
+        get => noticeText;
+        set => SetNotice(value);
+    }
+
+    private void SetNotice(string? message, bool actionable = false, bool progress = false)
+    {
+        noticeTimer?.Stop();
+        noticeTimer = null;
+        noticeText = message;
+        noticeActionable = actionable;
+        if (message is null || stopped || actionable || progress) return;
+
+        var timer = DispatcherQueue.CreateTimer();
+        noticeTimer = timer;
+        timer.Interval = TimeSpan.FromSeconds(4);
+        timer.IsRepeating = false;
+        timer.Tick += (_, _) =>
+        {
+            if (stopped || noticeTimer != timer) return;
+            notice = null;
+            Render();
+        };
+        timer.Start();
+    }
+
+    private void DismissNotice(object sender, RoutedEventArgs args)
+    {
+        notice = null;
+        Render();
+    }
+
+    private void SelectAddress(object sender, PointerRoutedEventArgs args)
+    {
+        if (!selectPathOnClick || args.GetCurrentPoint(PathBox).Properties.IsRightButtonPressed) return;
+        selectPathOnClick = false;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!stopped && PathBox.FocusState != FocusState.Unfocused && !selectPathOnClick)
+                PathBox.SelectAll();
+        });
+    }
     private bool renderQueued;
     private bool updating;
     private bool stopped;
@@ -42,6 +89,9 @@ public sealed partial class BrowserPane : UserControl
         InitializeComponent();
         AddHandler(KeyDownEvent, new KeyEventHandler(FileKeyDown), handledEventsToo: true);
         WireFileDrag();
+        PathBox.AddHandler(PointerReleasedEvent, new PointerEventHandler(SelectAddress), handledEventsToo: true);
+        PathBox.LostFocus += (_, _) => selectPathOnClick = true;
+        PathBox.KeyDown += (_, _) => selectPathOnClick = false;
         renderTimer = DispatcherQueue.CreateTimer();
         renderTimer.Interval = TimeSpan.FromMilliseconds(32);
         renderTimer.IsRepeating = false;
@@ -92,6 +142,7 @@ public sealed partial class BrowserPane : UserControl
     {
         SaveColumns();
         stopped = true;
+        noticeTimer?.Stop();
         searchWork?.Cancel();
         StopFolderWatching();
         previewWork?.Cancel();
@@ -350,7 +401,11 @@ public sealed partial class BrowserPane : UserControl
     {
         if (navigation.Active is { } column)
         {
-            PathBox.Text = column.Path;
+            if (!StringComparer.Ordinal.Equals(PathBox.Text, column.Path))
+            {
+                PathBox.Text = column.Path;
+                selectPathOnClick = true;
+            }
         }
     }
 
@@ -422,6 +477,8 @@ public sealed partial class BrowserPane : UserControl
             UpdateRecycleControls();
             BackButton.IsEnabled = !IsTransferring && active?.Back is not null;
             ForwardButton.IsEnabled = !IsTransferring && active?.Forward is not null;
+            UpdateHistoryButton(UndoButton, undo, "Undo", "Ctrl+Z");
+            UpdateHistoryButton(RedoButton, redo, "Redo", "Ctrl+Y");
             RefreshButton.IsEnabled = !IsTransferring && hasColumn && !navigatingActive;
             NewItemButton.IsEnabled = !IsTransferring && hasColumn && navigationRequests.Count == 0;
             ChooseFolderButton.IsEnabled = !IsTransferring;
@@ -443,8 +500,9 @@ public sealed partial class BrowserPane : UserControl
             WatchFolders(needed);
             UpdateImagePreview(active);
             bool openingSlowly = navigationRequests.Any(request => listings[request.Path].ShowLoading);
-            Status.Text = notice ?? (openingSlowly ? "Opening folder…" : ClipboardHint) ?? "";
-            Status.Visibility = Status.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            Status.Text = notice ?? (openingSlowly ? "Opening folder…" : "");
+            StatusRow.Visibility = Status.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            NoticeDismiss.Visibility = noticeActionable ? Visibility.Visible : Visibility.Collapsed;
         }
         finally
         {
@@ -474,9 +532,9 @@ public sealed partial class BrowserPane : UserControl
         }
     }
 
-    internal void ShowNotice(string message)
+    internal void ShowNotice(string message, bool actionable = false, bool progress = false)
     {
-        notice = message;
+        SetNotice(message, actionable, progress);
         Render();
     }
 
