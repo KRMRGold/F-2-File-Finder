@@ -40,3 +40,7 @@ Install Git for Windows separately to use the Git panel. See [installation and s
 - [Design](docs/DESIGN.md) — navigation principles, architecture, prior art and future directions.
 - [Development](docs/DEVELOPMENT.md) — build, installation, distribution and verification history.
 - [Third-party notices](THIRD_PARTY_NOTICES.md) — external components and licensing terms.
+
+## License
+
+F-2's original software is offered under the [PolyForm Noncommercial License 1.0.0](LICENSE), to the extent the licensor holds the relevant rights. Personal use, modification and redistribution are permitted subject to its terms. Commercial uses outside the license require separate permission. F-2 is source-available, not open-source under the OSI definition. Third-party components retain their respective licenses; see [third-party notices](THIRD_PARTY_NOTICES.md).
