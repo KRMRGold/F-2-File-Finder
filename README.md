@@ -301,7 +301,28 @@ dotnet publish .\src\F2.App\F2.App.csproj -c Release -r win-x64 --self-contained
 .\packaging\Build-Installer.ps1 -PublishDirectory .\src\F2.App\bin\publish -MakeNsis (Get-Command makensis.exe).Source -OutputDirectory .\src\F2.App\bin\setup
 ```
 
-The script copies the compiled WinUI resources from the matching Release build, includes dependency notices, and writes a SHA-256 checksum alongside setup. Sign both the application executable and setup before general distribution. If the application was signed after publish, keep its build output and release payload from the same build.
+The command above builds a **local test installer** named `F-2-<version>-x64-Local-Setup.exe`. The script copies the compiled WinUI resources from the matching Release build, includes the consolidated [third-party notices](THIRD_PARTY_NOTICES.md) and restored package license files, and writes a SHA-256 checksum alongside setup. Use a clean publish directory for each release.
+
+#### Distribution candidate (public setup)
+
+F-2's original source and its bundled Microsoft runtime components have separate terms. The published Windows App SDK binaries have redistribution conditions under [the exact 2.7.0 package license](https://www.nuget.org/packages/Microsoft.WindowsAppSDK/2.7.0/License), section 3. Preserve existing notices, evaluate the actual payload and required end-user/distributor terms, and obtain qualified review of the contractual terms before public distribution.
+
+Once appropriate end-user terms have been reviewed, supply the plain UTF-8 text file explicitly:
+
+```powershell
+.\packaging\Build-Installer.ps1 -PublishDirectory .\src\F2.App\bin\publish -MakeNsis (Get-Command makensis.exe).Source -OutputDirectory .\src\F2.App\bin\setup -ForDistribution -EndUserTermsFile .\path\to\reviewed-end-user-terms.txt
+```
+
+This creates the usual `F-2-<version>-x64-Setup.exe` distribution candidate, shows the supplied terms before installation with an acceptance checkbox, rejects silent installation for that candidate, and installs the same terms as `app\END_USER_TERMS.txt`. The path is an example, not an approved agreement. No generic EULA is supplied; a checkbox or the build succeeding does not establish legal compliance.
+
+Before publishing a candidate:
+
+- Inventory the actual packaged and installed files; confirm applicable redistribution grants (including .NET, Windows App SDK and SDK subpackages, Markdig, NSIS and its LZMA module) and all required notices. Keep the original package notices and consolidated notice in the installed `app\ThirdPartyNotices` folder.
+- Check that the reviewed terms address the applicable conditions and are shown before installation. Verify declining/cancelling and attempted silent installation do not install files; verify accepting installs the exact reviewed terms and notices.
+- Test fresh installation, upgrade, uninstall, application launch and exact file hashes/checksum on Windows 11 x64. Sign the application executable and setup before general distribution. If signing after publish, keep matching build output and release payload.
+- Record the exact setup hash, source revision, dependency versions, verification and unresolved conditions. Do not publish a local test installer or a distribution candidate with unresolved required conditions.
+
+Packaging changes are a candidate; the new notice/terms flow has not yet been compiled or exercised on Windows.
 
 ### Build and run
 

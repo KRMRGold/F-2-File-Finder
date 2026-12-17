@@ -23,6 +23,10 @@ VIAddVersionKey "LegalCopyright" ""
 !define MUI_ABORTWARNING
 
 !insertmacro MUI_PAGE_WELCOME
+!ifdef END_USER_TERMS
+    !define MUI_LICENSEPAGE_CHECKBOX
+    !insertmacro MUI_PAGE_LICENSE "${END_USER_TERMS}"
+!endif
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\app\F-2.exe"
@@ -33,6 +37,13 @@ VIAddVersionKey "LegalCopyright" ""
 !insertmacro MUI_LANGUAGE "English"
 
 Function .onInit
+    !ifdef END_USER_TERMS
+        ; A public distribution candidate must not bypass the interactive terms page.
+        IfSilent 0 distributionInteractive
+        SetErrorLevel 2
+        Abort
+        distributionInteractive:
+    !endif
     ${IfNot} ${RunningX64}
     ${OrIfNot} ${AtLeastBuild} 22000
         MessageBox MB_ICONSTOP "F-2 requires Windows 11 x64." /SD IDOK

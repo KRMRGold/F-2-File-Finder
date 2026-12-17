@@ -3,12 +3,35 @@ param(
     [Parameter(Mandatory)][string]$MakeNsis,
     [Parameter(Mandatory)][string]$OutputDirectory,
     [string]$BuildDirectory = (Join-Path $PSScriptRoot '..\src\F2.App\bin\Release\net10.0-windows10.0.19041.0\win-x64'),
-    [string]$AssetsFile = (Join-Path $PSScriptRoot '..\src\F2.App\obj\project.assets.json')
+    [string]$AssetsFile = (Join-Path $PSScriptRoot '..\src\F2.App\obj\project.assets.json'),
+    [switch]$ForDistribution,
+    [string]$EndUserTermsFile
 )
 
 $ErrorActionPreference = 'Stop'
 $payload = (Resolve-Path -LiteralPath $PublishDirectory).Path
 $compiler = (Resolve-Path -LiteralPath $MakeNsis).Path
+$noticeSource = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\THIRD_PARTY_NOTICES.md')).Path
+if ($ForDistribution -and [string]::IsNullOrWhiteSpace($EndUserTermsFile)) {
+    throw 'Distribution candidate requires a reviewed end-user terms text file. See THIRD_PARTY_NOTICES.md.'
+}
+if (!$ForDistribution -and $EndUserTermsFile) {
+    throw '-EndUserTermsFile requires -ForDistribution. Local setup does not display release terms.'
+}
+$termsDestination = Join-Path $payload 'END_USER_TERMS.txt'
+if ($ForDistribution) {
+    $termsSource = Get-Item -LiteralPath $EndUserTermsFile
+    if ($termsSource.PSIsContainer -or $termsSource.Extension -ne '.txt' -or
+        ($termsSource.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Provide a regular reviewed .txt end-user terms file.'
+    }
+    $termsText = [IO.File]::ReadAllText($termsSource.FullName, [Text.UTF8Encoding]::new($false, $true))
+    if ([string]::IsNullOrWhiteSpace($termsText) -or $termsText.Contains([char]0)) {
+        throw 'End-user terms must be nonempty text.'
+    }
+} elseif (Test-Path -LiteralPath $termsDestination) {
+    throw 'Local candidate payload contains release terms from a previous build. Publish to a clean directory.'
+}
 $exe = Get-Item -LiteralPath (Join-Path $payload 'F-2.exe')
 $version = $exe.VersionInfo.ProductVersion
 if ($version -notmatch '^\d+\.\d+\.\d+$' -or !(Test-Path -LiteralPath (Join-Path $payload 'hostfxr.dll'))) {
@@ -29,7 +52,8 @@ foreach ($resource in $resources) {
 }
 
 $output = (New-Item -Type Directory -Path $OutputDirectory -Force).FullName
-$setup = Join-Path $output "F-2-$version-x64-Setup.exe"
+$setupName = if ($ForDistribution) { "F-2-$version-x64-Setup.exe" } else { "F-2-$version-x64-Local-Setup.exe" }
+$setup = Join-Path $output $setupName
 $staging = [IO.Directory]::CreateTempSubdirectory('f2-installer-').FullName
 $installManifest = Join-Path $staging 'install.nsh'
 $removeManifest = Join-Path $staging 'uninstall.nsh'
@@ -39,6 +63,22 @@ try {
     $install = [Collections.Generic.List[string]]::new()
     $remove = [Collections.Generic.List[string]]::new()
     $notices = New-Item -ItemType Directory -Path (Join-Path $payload 'ThirdPartyNotices') -Force
+    if ($notices.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'ThirdPartyNotices must not be a link.' }
+    $projectNotice = Join-Path $notices.FullName 'THIRD_PARTY_NOTICES.md'
+    foreach ($generated in @($projectNotice, $termsDestination)) {
+        if ((Test-Path -LiteralPath $generated) -and ((Get-Item -LiteralPath $generated).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Generated notice or terms path must not be a link: $generated"
+        }
+    }
+    # Include the repository's consolidated notices, including Markdig's exact license,
+    # in addition to the notices discovered in restored NuGet packages.
+    Copy-Item -LiteralPath $noticeSource -Destination $projectNotice -Force
+    $termsPage = Join-Path $staging 'end-user-terms.txt'
+    if ($ForDistribution) {
+        # The same UTF-8 BOM text is displayed by NSIS and installed for later reference.
+        [IO.File]::WriteAllText($termsPage, $termsText, [Text.UTF8Encoding]::new($true))
+        Copy-Item -LiteralPath $termsPage -Destination $termsDestination -Force
+    }
     $assets = Get-Content -LiteralPath $AssetsFile -Raw | ConvertFrom-Json -AsHashtable
     $packages = @($assets.libraries.Keys | Where-Object { $assets.libraries[$_].type -eq 'package' })
     foreach ($framework in $assets.project.frameworks.Values) {
@@ -83,15 +123,26 @@ try {
     }
     [IO.File]::WriteAllLines($installManifest, $install)
     [IO.File]::WriteAllLines($removeManifest, $remove)
-    & $compiler '/V3' "/DVERSION=$version" "/DSETUP_PATH=$setup" "/DPAYLOAD_INSTALL=$installManifest" "/DPAYLOAD_REMOVE=$removeManifest" (Join-Path $PSScriptRoot 'F2.nsi')
+    $compilerArgs = @('/V3', "/DVERSION=$version", "/DSETUP_PATH=$setup", "/DPAYLOAD_INSTALL=$installManifest", "/DPAYLOAD_REMOVE=$removeManifest")
+    if ($ForDistribution) {
+        $compilerArgs += "/DEND_USER_TERMS=$termsPage"
+    }
+    $compilerArgs += (Join-Path $PSScriptRoot 'F2.nsi')
+    & $compiler @compilerArgs
     if ($LASTEXITCODE -ne 0) { throw "NSIS failed with exit code $LASTEXITCODE." }
     $hash = Get-FileHash -Algorithm SHA256 -LiteralPath $setup
     $hashLine = "$($hash.Hash.ToLowerInvariant())  $([IO.Path]::GetFileName($setup))"
     [IO.File]::WriteAllText("$setup.sha256", $hashLine + [Environment]::NewLine)
+    if ($ForDistribution) {
+        Write-Warning 'Distribution candidate only: verify terms, exact payload, notices and Windows install/uninstall before publishing.'
+    } else {
+        Write-Warning 'Local test installer only; do not distribute. Use -ForDistribution with reviewed end-user terms for a distribution candidate.'
+    }
     Get-Item -LiteralPath $setup
 }
 finally {
     if (Test-Path -LiteralPath $installManifest) { Remove-Item -LiteralPath $installManifest }
     if (Test-Path -LiteralPath $removeManifest) { Remove-Item -LiteralPath $removeManifest }
+    if (Test-Path -LiteralPath (Join-Path $staging 'end-user-terms.txt')) { Remove-Item -LiteralPath (Join-Path $staging 'end-user-terms.txt') }
     Remove-Item -LiteralPath $staging
 }
