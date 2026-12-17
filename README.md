@@ -552,3 +552,7 @@ These historical checks are retained for their stated versions; they do not esta
 - Verified compact MP4 controls and tested WAV, MP3, and FLAC playback on Windows. Each file opened paused and started after Play.
 
 </details>
+
+## Third-party attribution
+
+See [Third-party notices](THIRD_PARTY_NOTICES.md) for external components, their terms, and remaining verification limits.
