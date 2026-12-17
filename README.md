@@ -43,4 +43,4 @@ Install Git for Windows separately to use the Git panel. See [installation and s
 
 ## License
 
-F-2's original software is offered under the [PolyForm Noncommercial License 1.0.0](LICENSE), to the extent the licensor holds the relevant rights. Personal use, modification and redistribution are permitted subject to its terms. Commercial uses outside the license require separate permission. F-2 is source-available, not open-source under the OSI definition. Third-party components retain their respective licenses; see [third-party notices](THIRD_PARTY_NOTICES.md).
+F-2's original software is licensed under the [GNU General Public License, version 3 or later](LICENSE) (GPL-3.0-or-later), to the extent the relevant rights are held. Use, study, modification, redistribution and commercial use are welcome under its terms. Third-party components retain their respective licenses. Public binary distribution remains subject to the compatibility and redistribution review in [third-party notices](THIRD_PARTY_NOTICES.md).
