@@ -265,6 +265,7 @@ public sealed partial class BrowserPane
             .ThenBy(row => row.Root, LocalPaths.Comparer).ToArray();
         var selected = GitOverviewList.SelectedItems.OfType<GitRepositoryRow>()
             .Select(row => row.Root).ToHashSet(LocalPaths.Comparer);
+        EndGitSelectionDrag();
         GitOverviewList.ItemsSource = rows;
         foreach (GitRepositoryRow row in rows.Where(row => selected.Contains(row.Root)))
         {

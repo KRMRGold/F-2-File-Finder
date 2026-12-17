@@ -2,6 +2,7 @@ using System.Text.Json;
 using F2.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 
 namespace F2.App;
 
@@ -89,7 +90,15 @@ public sealed partial class BrowserPane
     private void ShowHiddenGitRepositories(object sender, RoutedEventArgs args)
     {
         if (!CanUseOverview || confirmingOverviewSync) return;
-        var menu = new MenuFlyout();
+        // Constrain the presenter before WinUI chooses which side has room.
+        var presenter = new Style(typeof(MenuFlyoutPresenter));
+        presenter.Setters.Add(new Setter(FrameworkElement.MaxHeightProperty,
+            Math.Clamp(GitOverviewList.ActualHeight - 8, 64, 360)));
+        var menu = new MenuFlyout
+        {
+            Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft,
+            MenuFlyoutPresenterStyle = presenter,
+        };
         var names = hiddenOverviewRoots.ToLookup(FolderName, LocalPaths.Comparer);
         foreach (string root in hiddenOverviewRoots.OrderBy(FolderName, LocalPaths.Comparer)
                      .ThenBy(path => path, LocalPaths.Comparer))

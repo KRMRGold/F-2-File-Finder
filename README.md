@@ -29,7 +29,7 @@ The last verified installer is v0.18.0 (unsigned); it does not include all the l
 >
 > **Development workflow:** Development State Machine Workflow, initially adopted at **v1.9.2**
 >
-> **Implementation status:** WinUI prototype candidate 0.27.0. See §11 for build and verification results.
+> **Implementation status:** WinUI prototype candidate 0.28.0. See §11 for build and verification results.
 
 ## 1. Purpose
 
@@ -282,7 +282,7 @@ These are stage-specific supporting modules, not additional workflow versions or
 
 ### Current state
 
-- **Application candidate 0.27.0** targets Windows 11 x64. The unsigned 0.26.0 setup was built and its payload launched. The last full installation test was for 0.18.0.
+- **Application candidate 0.28.0** targets Windows 11 x64. The unsigned 0.26.0 setup was built and its payload launched. The last full installation test was for 0.18.0.
 - Each column has an inline tree, independent history, and an Up button. The workspace uses shared selection and cancellable reads to populate virtualized WinUI lists.
 - The browser supports local drive paths. Folder links are labeled and can be activated explicitly to open their resolved target as a new browsing root. To edit a linked file, browse to the original.
 - The editor supports multiple buffers and UTF-8 with or without BOM. It wraps lines to fit the resizable pane and prompts before closing a buffer with unsaved changes. Existing LF or CRLF is preserved. Mixed line endings, binary content, and files over the provisional 1 MiB limit are declined. Files without existing line breaks use LF when edited. A save compares Windows file identity and a content fingerprint and stages a same-directory replacement. A concurrent rename in the interval between the final check and replacement remains a limitation.
@@ -331,9 +331,9 @@ Use the **Recycle Bin** toolbar button to show or close the column. It shows del
 
 Click **Git** in the toolbar to see remembered repositories and repositories found in the open columns or pinned folders. Click a folder column while Git is open to follow that column’s repository. This also works inside a repository’s subfolders. A manual repository selection stays active until you select a column again, including the current column. Use **Repositories** to return to the overview and **×** to close Git. Use **Scan folder…** to find repositories under a projects folder. F-2 remembers the scan locations and shows pending work first. Use **Filter repositories** to narrow the list by name, path, branch, or status. Double-click a repository name to open its folder in a column. The refresh button updates local status. **Check remotes** fetches tracked remotes for enabled repositories so incoming counts can catch up. The overview stays idle between checks. Scans skip directory links and report when a location is too large or partly inaccessible. Use **Pull** or **Push** beside a repository when a direct sync is available, or **Review** for diffs, staging, commits, and diverged branches.
 
-In the repository overview, check individual repositories or choose **Select shown** to select all results of the current filter. **Pull selected** fetches and fast-forwards clean tracked branches. **Push selected** sends reviewed outgoing commits to their tracked branches. One confirmation lists each repository and its intended operation. Open **Batch log** to revisit the last ten runs in this window. Failures and skips appear first with reasons, including unavailable entries in a mixed selection. Choose **Only skipped and failed** to hide successes. Closing the window clears the log. **Check remotes** updates remote tracking information when you want to review incoming changes first.
+In the repository overview, drag vertically from an unchecked row to select repositories or from a checked row to deselect them. Hold near the top or bottom edge to scroll. You can also check individual repositories or choose **Select shown** to select all results of the current filter. **Pull selected** fetches and fast-forwards clean tracked branches. **Push selected** sends reviewed outgoing commits to their tracked branches. One confirmation lists each repository and its intended operation. Open **Batch log** to revisit the last ten runs in this window. Failures and skips appear first with reasons, including unavailable entries in a mixed selection. Choose **Only skipped and failed** to hide successes. Closing the window clears the log. **Check remotes** updates remote tracking information when you want to review incoming changes first.
 
-Choose **Hide** to remove a repository from the overview and its batch actions. Open **Hidden** and select the repository to show it again. Hidden repositories remain available through the folder columns.
+Choose **Hide** to remove a repository from the overview and its batch actions. Open **Hidden** and select the repository to show it again. The menu scrolls below the button. Hidden repositories remain available through the folder columns.
 
 New repositories show an **Enable Git** option inside **Set up**. F-2 remembers approval across launches. If the .git file or directory is replaced, review it before enabling Git again. For a temporary read error, retry after restoring access. Use the detail view’s repository selector to browse to a repository or follow the active column. **Forget this repository** removes its saved approval. Git writes commits with the identity configured in Git. **Changes** shows collapsible Conflicts, Staged, and Unstaged groups. Each row has its own action. A file with both staged and unstaged edits appears in both groups. The commit button shows how many staged files will be included. Stage resolved conflicts individually before using **Stage all**. Enter a message to commit the staged changes. **Outgoing** and **Incoming** show filenames changed by commits on either side of the tracked branch. In **Sync**, **Fetch** updates the comparison and **Pull** fast-forwards a clean working tree. When both branches have new commits, **Merge incoming** merges the tracked branch into a clean working tree and pauses before committing. Use **Sync → Pull with rebase** to replay local commits onto the already fetched upstream. After resolving and staging conflicts, choose **Continue rebase** or use **Sync → Abort rebase**. Pull, merge, rebase, and push show a summary before they start. **Push** sends the reviewed commit position to the tracked branch. Git for Windows must be installed. Remote authentication uses the existing Git configuration.
 
@@ -344,6 +344,11 @@ Scroll over the preview to browse images, animated GIFs, video, and audio in the
 Select a file in **Changes**, **Staged**, **Incoming**, or **Outgoing** to see its read-only patch in the editor pane. **Changes** compares the saved working file with the index, and **Staged** shows what will go into the next commit. Changed images can show Before and After side by side. Close the preview to return to any open editor tabs. Drag the gap above Git or the image preview to resize the panel vertically. Double-click the image in the browser preview to open it in the Windows default app.
 
 Conflicted files appear first in **Changes**. Double-click one or select **Resolve in editor**. Use **Next conflict** to jump between blocks or edit the text directly. **Keep top**, **Keep bottom**, and **Keep both** open a preview where you can compare the replacement text. **Apply to editor** updates the open buffer. Use **Save and stage** after clearing the markers to write the resolution and stage it, then **Commit merge** when all conflicts have been staged. For a binary file or deletion you have resolved in the working tree, right-click the file and choose **Stage working resolution**.
+
+### Verification for 0.28.0
+
+- Windows x64 Debug build passed with zero warnings and errors. All 131 existing checks passed.
+- With nine hidden repositories the menu opened below its button at default and minimum Git panel heights. Dragging selected three repositories and a reverse drag cleared two. Clicking cleared the remaining selection. Sustained edge scrolling was not tested.
 
 ### Verification for 0.27.0
 

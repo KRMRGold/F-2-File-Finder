@@ -89,6 +89,7 @@ public sealed partial class BrowserPane : UserControl
         InitializeComponent();
         AddHandler(KeyDownEvent, new KeyEventHandler(FileKeyDown), handledEventsToo: true);
         WireFileDrag();
+        WireGitSelectionDrag();
         PathBox.AddHandler(PointerReleasedEvent, new PointerEventHandler(SelectAddress), handledEventsToo: true);
         PathBox.LostFocus += (_, _) => selectPathOnClick = true;
         PathBox.KeyDown += (_, _) => selectPathOnClick = false;
