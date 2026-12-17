@@ -4,6 +4,8 @@ A Windows file explorer I use consistently. Expandable trees and Miller columns 
 
 F-2 also has built-in Git tools with batch pulls and pushes across repositories, a text editor with Markdown preview, and image, MP3, and MP4 viewers, so a lot of everyday file work happens without leaving the app.
 
+https://github.com/user-attachments/assets/dd7bee34-8cf3-4347-a3be-566c01305844
+
 **Core mechanics:** expand folders inline, open and reorder independent columns, search files, pin locations, edit text, preview media, and review, stage, commit, pull, and push Git changes across many repositories at once.
 
 **Development:** WinUI 3, C#, .NET 10 and Windows App SDK. Installation, design and verification details follow.
