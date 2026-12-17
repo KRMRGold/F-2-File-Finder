@@ -1,0 +1,296 @@
+# F-2 development
+
+## 11. Development and Change Record
+
+Use the project's adopted Development State Machine Workflow for substantial implementation work. Keep [design document](DESIGN.md) as the canonical living design document and update it in place. Use Git history for prior revisions; do not create version-suffixed copies.
+
+Maintain the implemented baseline and recorded verification here; technology choices and open work belong in the design document. Keep current behavior distinct from older candidate results.
+
+### Workflow adoption and project-specific application
+
+F-2 initially adopted **Development State Machine Workflow v1.9.2**. This records the version used when the project adopted the workflow; it is not a permanent historical pin. Follow the current canonical workflow in Meta-Modules by default unless a deliberate deviation is recorded here.
+
+Apply the workflow proportionately:
+
+- **S1–S3 — Design and readiness:** maintain [design document](DESIGN.md) as the single canonical design; define observable acceptance checks; resolve scope and architecture contradictions before implementation; identify the current accepted baseline and the exact repository branch before writing.
+- **S4 — Implementation:** implement a scoped candidate on the existing branch, preserve the baseline, and assign a separate SemVer sequence to the application code/build artifact. Record exact .NET SDK, Windows App SDK, Windows SDK, project template, and deployment configuration actually selected.
+- **S5–S7 — Review, verification, and acceptance:** inspect the candidate diff; run the applicable tests and build/runtime checks; record PASS, FAIL, BLOCKED, or NOT RUN against the exact candidate. Do not treat a scaffold build as proof of navigation or editor behavior.
+- **S8–S10 — Repair, maintenance, and next decision:** preserve failed candidate evidence, repair in a new code version, and update a single canonical maintenance record only after the agreed acceptance gate passes.
+- **Pause/resume:** use the workflow's §10 checkpoint procedure and the Context Continuity module. Update this design or the existing verification record that best fits the state; do not create per-session checkpoint files.
+
+Load these supporting Meta-Modules at the corresponding development stages rather than duplicating their procedures here:
+
+- Testing and Verification — derive the behavior-to-test map, choose the smallest useful test layers, and record actual execution evidence.
+- Code Review and Change Assurance — review candidate diffs, data flow, architecture, scope, failure behavior, and security findings before acceptance.
+- Cybersecurity and Secure Engineering — threat-model filesystem access, untrusted filenames/content, path and symbolic-link handling, file writes, dependency provenance, and application boundaries before implementation.
+- Sandboxing and Safe Execution — classify and constrain commands, generated code, dependency installation, and test execution before running them.
+
+These are stage-specific supporting modules, not additional workflow versions or permanent pins. Retrieve their current canonical contents when the relevant stage begins.
+
+### Current state
+
+- **Application candidate 0.29.0** targets Windows 11 x64. The unsigned 0.26.0 setup was built and its payload launched. The last full installation test was for 0.18.0.
+- Each column has an inline tree, independent history, and an Up button. The workspace uses shared selection and cancellable reads to populate virtualized WinUI lists.
+- The browser supports local drive paths. Folder links are labeled and can be activated explicitly to open their resolved target as a new browsing root. To edit a linked file, browse to the original.
+- The editor supports multiple buffers and UTF-8 with or without BOM. It wraps lines to fit the resizable pane and prompts before closing a buffer with unsaved changes. Existing LF or CRLF is preserved. Mixed line endings, binary content, and files over the provisional 1 MiB limit are declined. Files without existing line breaks use LF when edited. A save compares Windows file identity and a content fingerprint and stages a same-directory replacement. A concurrent rename in the interval between the final check and replacement remains a limitation.
+- The build used .NET SDK 10.0.404, Windows targeting references 10.0.19041.57, installed Windows SDK 10.0.26100.0, Windows SDK Build Tools 10.0.26100.4654, and Windows App SDK 2.7.0. The project is a minimal WinUI desktop scaffold adapted from the installed C# template. The unpackaged Debug build uses the installed .NET 10 runtime. The installer bundles .NET 10 and the Windows App SDK.
+
+### Install on Windows
+
+After building setup, run the generated x64 installer on Windows 11. Setup installs for the current user, adds a Start menu entry, and offers an optional desktop shortcut. Close F-2 before running setup to update it. Uninstall from **Settings → Apps → Installed apps**. Folder history and pins stay in the current Windows user’s local app data. The installer bundles .NET and the Windows App SDK. Install a current Git for Windows separately to use the Git panel.
+
+To rebuild setup, publish the WinUI project as a self-contained Windows x64 Release and build the installer with NSIS 3.13 or newer. From the project folder in PowerShell 7:
+
+```powershell
+dotnet publish .\src\F2.App\F2.App.csproj -c Release -r win-x64 --self-contained true -o .\src\F2.App\bin\publish -p:DebugType=None -p:DebugSymbols=false -p:IncludeSourceRevisionInInformationalVersion=false
+.\packaging\Build-Installer.ps1 -PublishDirectory .\src\F2.App\bin\publish -MakeNsis (Get-Command makensis.exe).Source -OutputDirectory .\src\F2.App\bin\setup
+```
+
+The command above builds a **local test installer** named `F-2-<version>-x64-Local-Setup.exe`. The script copies the compiled WinUI resources from the matching Release build, includes the consolidated [third-party notices](../THIRD_PARTY_NOTICES.md) and restored package license files, and writes a SHA-256 checksum alongside setup. Use a clean publish directory for each release.
+
+#### Distribution candidate (public setup)
+
+F-2's original source and its bundled Microsoft runtime components have separate terms. The published Windows App SDK binaries have redistribution conditions under [the exact 2.7.0 package license](https://www.nuget.org/packages/Microsoft.WindowsAppSDK/2.7.0/License), section 3. Preserve existing notices, evaluate the actual payload and required end-user/distributor terms, and obtain qualified review of the contractual terms before public distribution.
+
+Once appropriate end-user terms have been reviewed, supply the plain UTF-8 text file explicitly:
+
+```powershell
+.\packaging\Build-Installer.ps1 -PublishDirectory .\src\F2.App\bin\publish -MakeNsis (Get-Command makensis.exe).Source -OutputDirectory .\src\F2.App\bin\setup -ForDistribution -EndUserTermsFile .\path\to\reviewed-end-user-terms.txt
+```
+
+This creates the usual `F-2-<version>-x64-Setup.exe` distribution candidate, shows the supplied terms before installation with an acceptance checkbox, rejects silent installation for that candidate, and installs the same terms as `app\END_USER_TERMS.txt`. The path is an example, not an approved agreement. No generic EULA is supplied; a checkbox or the build succeeding does not establish legal compliance.
+
+Before publishing a candidate:
+
+- Inventory the actual packaged and installed files; confirm applicable redistribution grants (including .NET, Windows App SDK and SDK subpackages, Markdig, NSIS and its LZMA module) and all required notices. Keep the original package notices and consolidated notice in the installed `app\ThirdPartyNotices` folder.
+- Check that the reviewed terms address the applicable conditions and are shown before installation. Verify declining/cancelling and attempted silent installation do not install files; verify accepting installs the exact reviewed terms and notices.
+- Test fresh installation, upgrade, uninstall, application launch and exact file hashes/checksum on Windows 11 x64. Sign the application executable and setup before general distribution. If signing after publish, keep matching build output and release payload.
+- Record the exact setup hash, source revision, dependency versions, verification and unresolved conditions. Do not publish a local test installer or a distribution candidate with unresolved required conditions.
+
+Packaging changes are a candidate; the new notice/terms flow has not yet been compiled or exercised on Windows.
+
+### Build and run
+
+On Windows, open **Run → F-2.exe** from the project folder. F-2 restores your open folders, column order, active column, and sort settings after a normal close. On first launch or when none of those folders are available, it opens your Windows user folder. Close F-2 before rebuilding. Each default Debug build updates the executable and its companion files in the same Run folder, so the launch path stays the same.
+
+To build or run checks, use the repository root with the .NET 10 SDK and Windows SDK installed.
+
+~~~powershell
+dotnet build .\src\F2.App\F2.App.csproj
+dotnet run --project .\src\F2.App\F2.App.csproj
+dotnet run --project .\tests\F2.Checks\F2.Checks.csproj
+~~~
+
+For everyday operation, see the [usage guide](USAGE.md).
+
+### Verification for 0.29.0
+
+- Windows x64 Debug build passed with zero warnings and errors. All 136 checks passed, including Markdown path handling, supported formats and redirect validation.
+- Verified PNG, SVG, animated GIF, local MP4 and WAV playback controls, scrolling, a missing image, live edits and hiding and reopening the preview in F-2. Verified the public repository MP4 loaded on request, stayed paused until Play and supported seeking. The separate GitHub attachment URL returned HTTP 404 without browser authentication. Use the [local walkthrough](../media/F2-Walkthrough.mp4) when working offline.
+
+### Verification for 0.28.0
+
+- Windows x64 Debug build passed with zero warnings and errors. All 131 existing checks passed.
+- With nine hidden repositories the menu opened below its button at default and minimum Git panel heights. Dragging selected three repositories and a reverse drag cleared two. Clicking cleared the remaining selection. Sustained edge scrolling was not tested.
+
+### Verification for 0.27.0
+
+- Windows x64 Debug build passed with zero warnings and errors. All 131 checks passed, including saved approvals, replacement metadata, locked records, mixed batch results, filtering and retention.
+- A previously approved repository showed **Review** on a fresh launch. A push selection with no outgoing commits skipped locally. The batch log reopened with its reason and the issues filter worked. No network sync was run. The original intermittent setup prompt was not reproduced.
+
+### Verification for 0.26.0
+
+- Windows x64 Debug built with zero warnings or errors. All 123 standard checks passed, including missing Git folders, absent markers, returning worktrees and invalid paths.
+- Verified first-click address selection, second-click caret placement and repeated clipboard notifications clearing without leaving a status row. Delete → Undo → Redo → Undo restored a disposable file with the same SHA-256 after each restore.
+- A disposable Git marker disappeared and returned on refresh. Batch Pull and Push were disabled for the missing selection. Both removal dialogs were canceled to preserve registrations. Actual approval removal, disconnected drives and access-denied cases remain unverified in the UI.
+- The self-contained Release payload launched and the NSIS setup checksum matched. Installation and uninstallation were not run. External MP4 drop testing remains blocked because Windows UI automation rejected a drag ending over the separate receiver window.
+
+### Verification for 0.25.2
+
+- Windows x64 Debug built with zero warnings and errors. All 118 checks passed, including ZIP round trips, collision handling, download markers, blocked parent paths, cleanup and Windows shortcut targets.
+- Verified toolbar Undo and Redo on a rename, the file menu and native Properties dialog. Dragging an MP4 frame onto a folder in F-2 produced a copy with the same SHA-256 hash. The initial native drag attempt in 0.25.1 produced no copy, so video now uses the file-row drag path.
+- External video drops, Recycle Bin history replay and the installer were not tested on this build.
+
+### Verification for 0.24.1
+
+- Windows x64 Debug built with zero warnings or errors. All 111 standard checks passed.
+- Verified video playback beside the controls, audio seeking, both Open with entry points, GIF animation, and wheel browsing from GIF to video to audio.
+
+### Previous candidate verification
+
+These historical checks are retained for their stated versions; they do not establish that the current candidate has been retested.
+
+<details>
+<summary>Verification history (0.1.3–0.24.0)</summary>
+
+### Verification for 0.1.3
+
+- **PASS — Build.** The restored x64 Debug build completed with zero warnings and zero errors. The sandbox used cached NuGet packages and explicit Windows SDK paths.
+- **PASS — Core checks.** All 51 assertions passed for navigation state and history, immediate listing and cancellation, 10,000-entry enumeration, multi-buffer state, UTF-8 and line-ending round trips, rejected formats, and save protection for files edited, replaced, or removed externally. One enumeration run measured 2 ms to the first batch and 10 ms for all entries on a disposable local directory.
+- **PASS — Windows UI smoke.** The 0.1.2 walkthrough covered tree selection, Enter activation, explicit collapse across mode changes, three-level Columns navigation, keyboard folder selection, back navigation, and a 10,000-entry listing in both views. Edited and switched between two tabs, cancelled tab and window close prompts, verified Ctrl+S bytes on disk, and confirmed that a save conflict kept both the disk content and unsaved text. On 0.1.3, repeated folder opening and verified keyboard multi-selection, its count, and focused-file opening.
+- **NOT RUN — Extended checks.** Performance profiling across filesystem and display configurations, Windows picker integration, live link traversal, denied-access fixtures, and deployment on other machines or architectures.
+
+### Verification for 0.2.0
+
+- **PASS — Build and core checks.** The Windows x64 Debug build completed with zero warnings and zero errors. All 51 assertions passed, including a single batch for a small folder, cancellation after the first batch, and complete 10,000-entry enumeration.
+- **PASS — Windows UI smoke.** Clicked a tree row to expand and collapse it without moving the active path. Opened a text file containing long lines and an unbroken token, dragged the slimmer editor divider, and observed the text rewrap. Opened two levels in Columns and verified that the new column scrolled into view beside the editor.
+- Fast directory reads no longer animate new rows or show a temporary loading message. The browser shows loading feedback after about 180 ms for folders still reading. The editor displays the new document once its contents are ready. Perceived latency has not been benchmarked.
+
+### Verification for 0.3.2
+
+- **PASS — Build and core checks.** The Windows x64 Debug build completed with zero warnings and zero errors. All 57 assertions passed, including moving binary files and folders with nested contents, rejecting self and descendant moves, and preserving both locations on a name conflict.
+- **PASS — Windows UI smoke.** Checked the compact toolbar, the active tab highlight, and double-clicking a tree folder to open it in Columns. Moved a disposable image and folder with **Move here** and verified their contents on disk. In the final build, opened separate Downloads and Images paths, confirmed a duplicate name was blocked, and moved a second image successfully while both panes refreshed.
+
+### Verification for 0.4.0
+
+- **PASS — Build and core checks.** The Windows x64 Debug build completed with zero warnings and zero errors. All 63 assertions passed. New checks cover opening a nested row directly in the next column, reaching the physical parent from a shortened column chain or a Columns root, restoring columns with Back, and saving an open edited file after moving its folder.
+- **PASS — Windows UI smoke.** Cut a disposable picture in Tree, then opened the destination using an inline expansion and double-click in Columns. Moved the picture and verified its bytes. Up reached the physical parent. Moved a folder with an edited document open, then verified the same tab saved at the new path.
+- Moves support ordinary files and folders on the same drive. Cut is scoped to F-2. Ctrl+X and Ctrl+V work from folder lists, while the editor retains its normal text clipboard shortcuts.
+
+### Verification for 0.5.0
+
+- **PASS — Build and core checks.** The Windows x64 build had zero warnings and errors. All 65 assertions passed. The navigation checks covered independent Up and Back, inline expansion, inserting and closing columns, and updating open paths after a folder move.
+- **PASS — Windows UI smoke.** Single-clicked an inline branch, opened a nested folder in a third column, and used Up in the middle column while both neighbors retained their folders. Back restored just the middle column. Inserted and closed another column. Cut a disposable picture, selected the destination header, and moved it with its bytes intact.
+
+### Verification for 0.6.0
+
+- **PASS — Build and core checks.** The Windows x64 Debug build completed with zero warnings and zero errors. All 69 checks passed, including recursive copy, empty folders, byte preservation, and refusal to overwrite.
+- **PASS — Windows UI smoke.** Dragged a picture onto a folder row and a folder into the empty space of a second column. Copied a picture with Ctrl+C and Ctrl+V and moved a folder with Ctrl+X and Ctrl+V. Verified the resulting paths and contents on disk. Single-click still expanded a folder inline and double-click still opened a column.
+- Drag local files or folders from Windows File Explorer into a folder row or blank column area to copy them. To drag out of F-2, start on a name or icon and drag beyond the F-2 window into a destination that accepts file drops. Cross-app drops copy the originals. Moves within F-2 use same-drive renames.
+
+### Verification for 0.7.0
+
+- **PASS — Build and core checks.** The Windows x64 Debug build completed with zero warnings and zero errors. All 75 checks passed, including same-folder copy names, file and folder renaming, case-only renames, name validation, and navigation after removal.
+- **PASS — Windows UI smoke.** Verified the window without the transfer toolbar buttons, right-click Copy and both Paste commands, keyboard copy and cut feedback, keyboard paste into a newly opened column, F2 rename, and context-menu rename. An open column and editor tab followed the renamed folder. Dropped files onto a folder row and onto a column background and verified all final paths and bytes.
+- **PASS — Windows deletion API.** A disposable file and a folder were removed in a direct call to the same Windows file operation used by Delete. The prototype’s context menu showed Delete. The UI delete action and Recycle Bin listing were not exercised end to end.
+
+### Verification for 0.8.0
+
+- **PASS — Build and core checks.** The Windows x64 Debug build completed with zero warnings and zero errors. All 85 checks passed, including conflict-safe naming, undoing a move, protecting an occupied original path, creating folders, and detecting changes inside a copied folder.
+- **PASS — Windows UI smoke.** Used Delete and right-click Delete on separate disposable files, restored both from the Recycle Bin via F-2, and verified their contents. Copied between Windows File Explorer and F-2 in both directions and verified the copies. Selected a PNG and verified its rendered preview and dimensions. Created a folder with Ctrl+Shift+N, kept both files after a drop-name conflict, and reversed the move with Ctrl+Z.
+- Undo history is scoped to the current F-2 session. Undo Copy checks for an unchanged copy before sending it to the Recycle Bin. Undo New Folder only removes an empty folder.
+
+### Verification for 0.9.0
+
+- **PASS — Build and core checks.** The Windows x64 Debug build completed with zero warnings and zero errors. All 89 checks passed, including explicitly opening a separate column and creating an empty file without replacing an existing file.
+- **PASS — Windows UI smoke.** Created a Markdown file and a folder from the plus menu. Opened a separate directory in a new column using the Windows folder picker, then used the regular picker to change that column in place.
+
+### Verification for 0.9.1
+
+- **PASS — Build and core checks.** The Windows x64 Debug build completed with zero warnings and zero errors. All 89 checks passed.
+- **PASS — Windows UI smoke.** Right-clicked empty space in a second column, chose New file, and verified the empty Markdown file was created in that column’s folder.
+
+### Verification for 0.10.0
+
+- **PASS — Build and core checks.** The Windows x64 Debug build completed with zero warnings and zero errors. All 89 checks passed.
+- **PASS — Windows UI smoke.** Opened the Windows app chooser for a disposable text file, launched the file in its default editor, and opened a folder in File Explorer. Confirmed the terminal commands appear on files, folders, and empty column space. Terminal launch and starting directory were not exercised end to end.
+
+### Verification for 0.11.0
+
+- **PASS — Build and core checks.** The Windows x64 Debug build finished with zero warnings and zero errors. All 94 checks passed with the disposable Git fixture, including column order and active state, literal filenames, per-file staging, and unstaging without modifying the working file.
+- **PASS — Windows UI smoke.** Dragged one of three columns by its title and confirmed the other column stayed active. In a disposable repository with a local bare remote, verified the tracked branch, fetched and inspected an incoming file, pulled it, staged and committed a file, inspected it in Outgoing, and pushed the commit. Verified both repository heads and file contents.
+- **NOT RUN — Remote authentication.** The sync test used a local bare repository.
+
+### Verification for 0.11.1
+
+- **PASS — Stable launch path.** Two Windows x64 Debug builds completed with zero warnings and zero errors and resolved to Run/F-2.exe. Launched F-2 from that path and browsed to the project folder. All 91 standard checks passed.
+
+### Verification for 0.12.0
+
+- **PASS — Build and core checks.** The Windows x64 Debug build finished with zero warnings and zero errors. All 94 standard checks passed, including combined file states, folder markers for nested changes, and clean paths.
+- **PASS — Windows UI smoke.** With the Git panel closed, verified a collapsed folder dot, incoming arrow, and staged and untracked markers. After an external change, Refresh replaced the incoming arrow with M. The file marker updated to S after staging, and changing the active column preserved the markers in the repository column.
+
+### Verification for 0.12.1
+
+- **PASS — Build and checks.** The Windows x64 Debug build finished with zero warnings and errors. All 98 checks passed with the disposable Git fixture.
+- **PASS — Windows UI smoke.** Stage all staged two untracked files and a tracked deletion, skipped an ignored file, refreshed the browser markers, and cleared the Changes list.
+
+### Verification for 0.13.0
+
+- **PASS — Build and core checks.** The Windows x64 Debug build finished with zero warnings and errors. All 108 checks passed with a disposable merge fixture, including marker parsing, buffer reloads, and staging a resolution that matches HEAD.
+- **PASS — Windows UI smoke.** Started a merge from a diverged branch, opened a conflicted file, kept different sides of its two conflict blocks, then saved, staged, and committed the merge. Verified the saved file and two-parent commit in Git.
+
+### Verification for 0.13.1
+
+- **PASS — Build and core checks.** The Windows x64 Debug build finished with zero warnings and errors. All 100 standard checks passed.
+- **PASS — Windows UI smoke.** The app opened in the Windows user folder. Verified that a single click toggles inline expansion, a double-click on a collapsed folder opens only the adjacent column, and a double-click on an expanded folder preserves its expansion. Verified the same double-click behavior in the second column.
+
+### Verification for 0.14.0
+
+- **PASS — Build and core checks.** The Windows x64 Debug build finished with zero warnings and errors. All 106 checks passed with a disposable Git diff fixture, including untracked paths, binary summaries, and large previews.
+- **PASS — Windows UI smoke.** Inspected patches in Changes, Staged, Incoming, and Outgoing. Pinned a disposable folder, relaunched F-2, opened the pin in a new column alongside Home, and unpinned it.
+
+### Verification for 0.15.0
+
+- **PASS — Build and core checks.** The Windows x64 Debug build finished with zero warnings and errors. All 104 standard checks passed, including modified date, name, size, and file type ordering.
+- **PASS — Windows UI smoke.** Opened matching folders in two columns, verified the folders-first default, and switched one column to Name A to Z while the other retained Newest modified.
+
+### Verification for 0.16.0
+
+- **PASS — Build and core checks.** The Windows x64 Debug build finished with zero warnings and errors. All 104 standard checks passed.
+- **PASS — Windows UI smoke.** Scrolled in both directions over the image preview, skipped a text file, and stopped at the folder’s first and last images. Scrolling over the list moved the list while retaining the current image.
+
+### Verification for 0.16.1
+
+- **PASS — Build and Windows UI smoke.** The Windows x64 Debug build finished with zero warnings and errors. Verified that hover uses a lighter tint and selection a stronger tint on both file and folder rows.
+
+### Verification for 0.17.0
+
+- **PASS — Build and core checks.** The Windows x64 Debug build finished with zero warnings and errors. All 108 standard checks passed.
+- **PASS — Windows UI smoke.** Found a nested image by part of its name. Verified a new nested result and changes in two open columns appeared automatically. Moved an image from Incoming to the website images folder and checked its bytes. Reopened the app and verified three reordered columns, the active folder, and a custom sort setting.
+
+### Verification for 0.18.0
+
+- **PASS — Build and core checks.** Self-contained Windows x64 Release and Debug builds completed, and all 108 standard checks passed.
+- **PASS — Release UI smoke.** The self-contained app opened on Windows. A repository showed Git disabled by default. Cancel kept Git disabled, and enabling it loaded the repository’s status.
+- **PASS — Setup smoke.** The installer ran as a standard user. Verified that both shortcuts point at the installed executable and that the installed app opens.
+- **Uninstall verification.** The installer registered an uninstaller. Its run remains unverified.
+- **Historical privacy and security review.** At the time of the 0.18.0 review, the audited history used a neutral author and committer identity in the rewritten commits. Copies of the original public commits may still be accessible by old links or from existing clones. Gitleaks found no recognized secrets in the 15 audited commits or the checked working files. A targeted scan of the 550-file release payload found no matches for the known identifying details or local build paths. NuGet’s advisory data matched none of the 20 package versions checked.
+
+### Verification for 0.20.0
+
+- The Git panel uses visible change groups and direct row actions. References: [Zed Git integration](https://zed.dev/docs/git) and [VS Code staging](https://code.visualstudio.com/docs/sourcecontrol/staging-commits).
+- Core checks exercised an in-progress rebase, abort, continued resolution, and reading both sides of an image diff from Git.
+
+### Verification for 0.21.0
+
+- **PASS — Build and checks.** The Windows x64 Debug build completed with zero warnings and errors. The checks passed with 111 standard cases and five additional sync cases using two disposable clones of a local remote.
+- **PASS — Windows UI smoke.** Opened the repository overview, inspected a remembered repository in Review, and returned to the cached overview.
+- **Scope of verification.** The remote checks used a local Git remote. The existing installer is for 0.18.0.
+
+### Verification for 0.22.0
+
+- **PASS — Build and checks.** The Windows x64 Debug build completed with zero warnings and errors. All 111 standard checks passed.
+- **PASS — Markdown and editor UI.** Scrolled a long preview with the pointer over rendered text. Toggled the preview and editor while an edit was unsaved and confirmed the buffer and folder selection persisted. Checked the layout at regular and narrow widths and opened Git from the relocated toolbar.
+- **PASS — Conflict preview UI.** A disposable conflict fixture exercised top, bottom, and both previews, cancellation, editor-only application, and Undo. The fixture opened directly in conflict mode. The editor changes left the file on disk intact.
+
+
+### Verification for 0.22.1
+
+- **PASS — Build and checks.** The Windows x64 Debug build completed with zero warnings and errors. All 111 standard checks passed.
+- **PASS — Toolbar UI.** Opened and closed Recycle Bin with the recycling symbol, then hid and reopened a Markdown tab with **Show editor** beside it. The folders reached the toolbar without the item-count row.
+
+
+### Verification for 0.22.2
+
+- **PASS — Build and checks.** The Windows x64 Debug build completed with zero warnings and errors. All 111 standard checks passed.
+- **PASS — Editor UI.** Repeated Hide and Show editor on a 73 KB Markdown file. The columns returned, the preview reopened at the previous position, and an unsaved heading change survived and rendered. Click-to-paint latency was not measured.
+
+
+### Verification for 0.22.3
+
+- **PASS — Build and checks.** The Windows x64 Debug build to Run completed with zero warnings and errors. All 111 standard checks passed.
+- **PASS — Long Markdown preview.** With a 550-section fixture, the previous build exposed over 1,100 preview children to Windows accessibility and the candidate exposed 10 section headings around the initial viewport. Verified nested lists, a quote, a table, scrolling into later sections, editing while the preview was scrolled, and dragging the window with the editor open. This checks realized preview content and responsiveness during use. Frame timing was not measured.
+
+### Verification for 0.22.4
+
+- Windows x64 Debug built with zero warnings or errors. All 111 standard checks passed.
+- Double-clicking a repository opened a folder column. Double-clicking an already open repository activated its column and kept the Git overview visible.
+
+### Verification for 0.24.0
+
+- Windows x64 Debug built with zero warnings or errors. All 111 standard checks passed.
+- Verified compact MP4 controls and tested WAV, MP3, and FLAC playback on Windows. Each file opened paused and started after Play.
+
+</details>
+
