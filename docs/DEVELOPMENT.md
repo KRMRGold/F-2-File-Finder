@@ -50,7 +50,7 @@ The command above builds a **local test installer** named `F-2-<version>-x64-Loc
 
 #### Distribution candidate (public setup)
 
-F-2's original source and its bundled Microsoft runtime components have separate terms. The published Windows App SDK binaries have redistribution conditions under [the exact 2.7.0 package license](https://www.nuget.org/packages/Microsoft.WindowsAppSDK/2.7.0/License), section 3. Preserve existing notices, evaluate the actual payload and required end-user/distributor terms, and obtain qualified review of the contractual terms before public distribution.
+F-2's original source is GPL-3.0-or-later; its bundled Microsoft runtime components have separate terms. Public binary distribution requires resolution of the GPL compatibility, corresponding-source and end-user-terms review in [third-party notices](../THIRD_PARTY_NOTICES.md). The published Windows App SDK binaries have redistribution conditions under [the exact 2.7.0 package license](https://www.nuget.org/packages/Microsoft.WindowsAppSDK/2.7.0/License), section 3. Preserve existing notices, evaluate the actual payload and required end-user/distributor terms, and obtain qualified review of the contractual terms before public distribution.
 
 Once appropriate end-user terms have been reviewed, supply the plain UTF-8 text file explicitly:
 
