@@ -412,6 +412,7 @@ public sealed partial class MainWindow : Window
             DiffPanel.Visibility = diffOpen ? Visibility.Visible : Visibility.Collapsed;
             EditorSplitter.Visibility = DiffPanel.Visibility;
             EditorColumn.Width = new GridLength(diffOpen ? Math.Min(editorWidth, AvailableEditorWidth()) : 0);
+            StopMarkdownMedia();
             CancelMarkdownPreview();
             return;
         }

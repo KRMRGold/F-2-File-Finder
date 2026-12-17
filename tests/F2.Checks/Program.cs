@@ -270,6 +270,28 @@ try
     Check(!File.Exists(draftPath) && await File.ReadAllTextAsync(draft.Path) == "unsaved while moving",
         "Saving an open document after its folder moves writes to the new path");
 
+    string markdown = Path.Combine(root, "README.md");
+    var clip = MarkdownMedia.Resolve(markdown, "media/short%20clip.MP4#intro");
+    Check(clip is { Kind: MediaKind.Video, Remote: null } &&
+        clip.Location == Path.Combine(root, "media", "short clip.MP4"), "Markdown resolves relative video paths and escaped spaces");
+    Check(MarkdownMedia.Resolve(markdown, "./cover.gif")?.Kind == MediaKind.Image &&
+          MarkdownMedia.Resolve(markdown, "art/vector.svg")?.Kind == MediaKind.Image &&
+          MarkdownMedia.Resolve(markdown, "track.FLAC")?.Kind == MediaKind.Audio,
+          "Markdown shares file preview formats for artwork, animations and audio");
+    const string attachment = "https://github.com/user-attachments/assets/99100000-1000-4000-8000-111111111111";
+    Check(MarkdownMedia.Resolve(markdown, attachment) is { Kind: MediaKind.Video, Remote: not null } &&
+        MarkdownMedia.Resolve(markdown, "https://example.org/music.wav?test") is { Kind: MediaKind.Audio, Remote: not null },
+        "GitHub attachment URLs and direct HTTPS media require explicit remote loading");
+    Check(new[] { "../private.mp4", "%2e%2e/private.gif", @"\\server\video.mp4", "//host/image.jpg",
+        @"C:\local.mp3", "file:///C:/local.gif", "http://example.org/test.mp4", "javascript:foo.mp4",
+        "track:stream.wav", "https://github.com.evil.test/user-attachments/assets/abc", "text.md",
+        "https://github.com/user-attachments/assets/not-an-id" }.All(x => MarkdownMedia.Resolve(markdown, x) == null),
+        "Markdown rejects path escapes, unsupported URLs, false attachments and nonmedia");
+    Check(MarkdownMedia.AcceptRedirect(new Uri(attachment), new Uri("https://private-user-images.githubusercontent.com/file")) &&
+        !MarkdownMedia.AcceptRedirect(new Uri(attachment), new Uri("https://githubusercontent.com.example.org/file")) &&
+        !MarkdownMedia.AcceptRedirect(new Uri(attachment), new Uri("http://github.com/file")),
+        "GitHub media redirects cannot downgrade or change to an unrelated host");
+
     var log = new GitBatchLog();
     var outcomes = new List<GitBatchResult>
     {

@@ -6,6 +6,8 @@ F-2 also has built-in Git tools with batch pulls and pushes across repositories,
 
 https://github.com/user-attachments/assets/dd7bee34-8cf3-4347-a3be-566c01305844
 
+[Watch the local walkthrough (1:28)](media/F2-Walkthrough.mp4)
+
 **Core mechanics:** expand folders inline, open and reorder independent columns, search files, pin locations, edit text, preview media, and review, stage, commit, pull, and push Git changes across many repositories at once.
 
 **Development:** WinUI 3, C#, .NET 10 and Windows App SDK. Installation, design and verification details follow.
@@ -31,7 +33,7 @@ The last verified installer is v0.18.0 (unsigned); it does not include all the l
 >
 > **Development workflow:** Development State Machine Workflow, initially adopted at **v1.9.2**
 >
-> **Implementation status:** WinUI prototype candidate 0.28.0. See §11 for build and verification results.
+> **Implementation status:** WinUI prototype candidate 0.29.0. See §11 for build and verification results.
 
 ## 1. Purpose
 
@@ -284,7 +286,7 @@ These are stage-specific supporting modules, not additional workflow versions or
 
 ### Current state
 
-- **Application candidate 0.28.0** targets Windows 11 x64. The unsigned 0.26.0 setup was built and its payload launched. The last full installation test was for 0.18.0.
+- **Application candidate 0.29.0** targets Windows 11 x64. The unsigned 0.26.0 setup was built and its payload launched. The last full installation test was for 0.18.0.
 - Each column has an inline tree, independent history, and an Up button. The workspace uses shared selection and cancellable reads to populate virtualized WinUI lists.
 - The browser supports local drive paths. Folder links are labeled and can be activated explicitly to open their resolved target as a new browsing root. To edit a linked file, browse to the original.
 - The editor supports multiple buffers and UTF-8 with or without BOM. It wraps lines to fit the resizable pane and prompts before closing a buffer with unsaved changes. Existing LF or CRLF is preserved. Mixed line endings, binary content, and files over the provisional 1 MiB limit are declined. Files without existing line breaks use LF when edited. A save compares Windows file identity and a content fingerprint and stages a same-directory replacement. A concurrent rename in the interval between the final check and replacement remains a limitation.
@@ -327,7 +329,9 @@ Close any affected editor tabs before deleting. Enter or double-click opens supp
 
 File rows show **↓** for incoming changes, **↑** for outgoing changes, **M** for modified, **?** for untracked, **S** for staged, and **!** for conflicts. A folder gets a single dot when it contains affected files, including while collapsed. Hover over a marked row for details. The arrows use the latest fetched Git information.
 
-Open a UTF-8 **.md** or **.markdown** file to edit the text beside its live preview. Scroll over the preview to move through the rendered document. Use **Markdown preview** beside **Hide** to toggle the rendered pane and keep your edits. **Show editor** appears beside the recycling symbol in the toolbar when you can bring back the editor and its open tabs. The preview renders headings, emphasis, lists, task lists, tables, and code. Links and image descriptions appear as text.
+Open a UTF-8 **.md** or **.markdown** file to edit the text beside its live preview. Scroll over the preview to move through the rendered document. Use **Markdown preview** beside **Hide** to toggle the rendered pane and keep your edits. **Show editor** appears beside the recycling symbol in the toolbar when you can bring back the editor and its open tabs. The preview renders headings, emphasis, lists, task lists, tables, and code. Use `![Cover](art/cover.png)` for an image or animated GIF, `[Play clip](media/clip.mp4)` for video, and `[Listen](media/track.wav)` for audio. Local paths must stay within the Markdown file’s folder or its subfolders. Images load as you scroll. Press **Play** to start video or audio.
+
+A GitHub attachment URL on its own line or a direct HTTPS media link offers a **Load from** button. Loading contacts the named host and can download up to 48 MB without browser sign-in. Press Play in the player to start playback. HTML, scripts and third-party website players do not run.
 
 Use the **Recycle Bin** toolbar button to show or close the column. It shows deleted items, their original folders, and deletion dates. Select one or more items and choose **Restore** to put them back, or use **Delete permanently** to remove the selection. **Empty bin** clears the Windows Recycle Bin across all drives. Both permanent actions ask for confirmation.
 
@@ -346,6 +350,11 @@ Scroll over the preview to browse images, animated GIFs, video, and audio in the
 Select a file in **Changes**, **Staged**, **Incoming**, or **Outgoing** to see its read-only patch in the editor pane. **Changes** compares the saved working file with the index, and **Staged** shows what will go into the next commit. Changed images can show Before and After side by side. Close the preview to return to any open editor tabs. Drag the gap above Git or the image preview to resize the panel vertically. Double-click the image in the browser preview to open it in the Windows default app.
 
 Conflicted files appear first in **Changes**. Double-click one or select **Resolve in editor**. Use **Next conflict** to jump between blocks or edit the text directly. **Keep top**, **Keep bottom**, and **Keep both** open a preview where you can compare the replacement text. **Apply to editor** updates the open buffer. Use **Save and stage** after clearing the markers to write the resolution and stage it, then **Commit merge** when all conflicts have been staged. For a binary file or deletion you have resolved in the working tree, right-click the file and choose **Stage working resolution**.
+
+### Verification for 0.29.0
+
+- Windows x64 Debug build passed with zero warnings and errors. All 136 checks passed, including Markdown path handling, supported formats and redirect validation.
+- Verified PNG, SVG, animated GIF, local MP4 and WAV playback controls, scrolling, a missing image, live edits and hiding and reopening the preview in F-2. Verified the public repository MP4 loaded on request, stayed paused until Play and supported seeking. The separate GitHub attachment URL returned HTTP 404 without browser authentication. Use the local walkthrough link above when working offline.
 
 ### Verification for 0.28.0
 

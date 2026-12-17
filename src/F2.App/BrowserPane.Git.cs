@@ -412,7 +412,7 @@ public sealed partial class BrowserPane
         {
             string patch = await Task.Run(() => repository.DiffAsync(file.Path, view, file.Untracked, read.Token), read.Token);
             GitImagePair? images = null;
-            if (imageExtensions.Contains(Path.GetExtension(file.Path)))
+            if (MarkdownMedia.ImageExtensions.Contains(Path.GetExtension(file.Path)))
             {
                 try
                 {

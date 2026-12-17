@@ -46,6 +46,7 @@ public sealed partial class MainWindow
         if (markdownTimer is null || markdownClosed) return;
         if (MarkdownPane.Visibility != Visibility.Visible || workspace.Active is not { } document)
         {
+            StopMarkdownMedia();
             CancelMarkdownPreview();
             return;
         }
@@ -59,6 +60,7 @@ public sealed partial class MainWindow
         }
         if (renderedMarkdown?.Document != document)
         {
+            StopMarkdownMedia();
             renderedMarkdown = null;
             MarkdownRows.ItemsSource = null;
             MarkdownNotice.Text = "Rendering preview…";
@@ -102,6 +104,7 @@ public sealed partial class MainWindow
             {
                 MarkdownScroll.ChangeView(null, 0, null, disableAnimation: true);
             }
+            StopMarkdownMedia();
             MarkdownRows.ItemsSource = rows;
             MarkdownNotice.Text = "";
             renderedMarkdown = snapshot;
@@ -119,6 +122,7 @@ public sealed partial class MainWindow
     private void StopMarkdownPreview()
     {
         markdownClosed = true;
+        StopMarkdownMedia();
         CancelMarkdownPreview();
     }
 
@@ -214,9 +218,7 @@ public sealed partial class MainWindow
                 line.Padding = new Thickness(0);
                 return line;
             case ParagraphBlock { Inline: { } inlines }:
-                var paragraph = MarkdownText();
-                AppendMarkdownInlines(inlines, paragraph.Inlines);
-                return paragraph;
+                return MarkdownParagraph(inlines);
             default:
                 return MarkdownText("Preview limited to the first 96,000 characters.");
         }
@@ -259,49 +261,88 @@ public sealed partial class MainWindow
         Text = text, FontSize = 14, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true,
     };
 
+    private FrameworkElement MarkdownParagraph(ContainerInline inlines)
+    {
+        var paragraph = MarkdownText();
+        bool hasText = false;
+        StackPanel? group = null;
+        foreach (var node in inlines)
+        {
+            string? target = node switch
+            {
+                LinkInline { FirstChild: LinkInline { IsImage: true } nested } => nested.Url,
+                LinkInline link => link.Url,
+                AutolinkInline auto => auto.Url,
+                LiteralInline text when inlines.FirstChild == inlines.LastChild && text.Content.ToString().StartsWith("https://", StringComparison.OrdinalIgnoreCase) => text.Content.ToString().Trim(),
+                _ => null,
+            };
+            if (workspace.Active is { } document && MarkdownMedia.Resolve(document.Path, target) is { } media)
+            {
+                group ??= new StackPanel { Spacing = 5 };
+                if (hasText) group.Children.Add(paragraph);
+                string label = node is LinkInline { FirstChild: LiteralInline title } ? title.Content.ToString() : "";
+                if (string.IsNullOrWhiteSpace(label) || label == target)
+                    label = media.Remote is null ? Path.GetFileName(media.Location) :
+                        media.Remote.IdnHost == "github.com" ? "GitHub attachment" : media.Kind.ToString();
+                group.Children.Add(new MarkdownPlayer(this, media, label).View);
+                paragraph = MarkdownText();
+                hasText = false;
+                continue;
+            }
+            if (node is LineBreakInline && group != null && !hasText) continue;
+            AppendMarkdownInline(node, paragraph.Inlines);
+            hasText = true;
+        }
+        if (group is null) return paragraph;
+        if (hasText) group.Children.Add(paragraph);
+        return group;
+    }
+
     private void AppendMarkdownInlines(ContainerInline parent, InlineCollection output)
     {
-        foreach (Markdig.Syntax.Inlines.Inline node in parent)
+        foreach (var node in parent) AppendMarkdownInline(node, output);
+    }
+
+    private void AppendMarkdownInline(Markdig.Syntax.Inlines.Inline node, InlineCollection output)
+    {
+        switch (node)
         {
-            switch (node)
-            {
-                case LiteralInline literal:
-                    output.Add(new Run { Text = literal.Content.ToString() });
-                    break;
-                case HtmlEntityInline entity:
-                    output.Add(new Run { Text = entity.Transcoded.ToString() });
-                    break;
-                case CodeInline code:
-                    output.Add(new Run { Text = code.Content, FontFamily = markdownCodeFont });
-                    break;
-                case LineBreakInline { IsHard: true }:
-                    output.Add(new LineBreak());
-                    break;
-                case LineBreakInline:
-                    output.Add(new Run { Text = " " });
-                    break;
-                case EmphasisInline emphasis:
-                    Span styled = emphasis.DelimiterCount == 2 ? new Bold() : new Italic();
-                    AppendMarkdownInlines(emphasis, styled.Inlines);
-                    output.Add(styled);
-                    break;
-                case LinkInline link:
-                    Span label = link.IsImage ? new Italic() : new Underline();
-                    AppendMarkdownInlines(link, label.Inlines);
-                    output.Add(label);
-                    break;
-                case TaskList task:
-                    output.Add(new Run { Text = task.Checked ? "☑ " : "☐ " });
-                    break;
-                case AutolinkInline url:
-                    var underlined = new Underline();
-                    underlined.Inlines.Add(new Run { Text = url.Url });
-                    output.Add(underlined);
-                    break;
-                case ContainerInline children:
-                    AppendMarkdownInlines(children, output);
-                    break;
-            }
+            case LiteralInline literal:
+                output.Add(new Run { Text = literal.Content.ToString() });
+                break;
+            case HtmlEntityInline entity:
+                output.Add(new Run { Text = entity.Transcoded.ToString() });
+                break;
+            case CodeInline code:
+                output.Add(new Run { Text = code.Content, FontFamily = markdownCodeFont });
+                break;
+            case LineBreakInline { IsHard: true }:
+                output.Add(new LineBreak());
+                break;
+            case LineBreakInline:
+                output.Add(new Run { Text = " " });
+                break;
+            case EmphasisInline emphasis:
+                Span styled = emphasis.DelimiterCount == 2 ? new Bold() : new Italic();
+                AppendMarkdownInlines(emphasis, styled.Inlines);
+                output.Add(styled);
+                break;
+            case LinkInline link:
+                Span label = link.IsImage ? new Italic() : new Underline();
+                AppendMarkdownInlines(link, label.Inlines);
+                output.Add(label);
+                break;
+            case TaskList task:
+                output.Add(new Run { Text = task.Checked ? "☑ " : "☐ " });
+                break;
+            case AutolinkInline url:
+                var underlined = new Underline();
+                underlined.Inlines.Add(new Run { Text = url.Url });
+                output.Add(underlined);
+                break;
+            case ContainerInline children:
+                AppendMarkdownInlines(children, output);
+                break;
         }
     }
 

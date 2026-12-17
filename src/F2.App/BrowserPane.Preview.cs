@@ -16,13 +16,6 @@ namespace F2.App;
 
 public sealed partial class BrowserPane
 {
-    private static readonly HashSet<string> imageExtensions =
-        new([".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tif", ".tiff", ".ico", ".svg", ".heic", ".avif"], StringComparer.OrdinalIgnoreCase);
-    private static readonly HashSet<string> videoExtensions =
-        new([".mp4", ".m4v", ".mov", ".webm", ".mkv", ".avi", ".wmv"], StringComparer.OrdinalIgnoreCase);
-    private static readonly HashSet<string> audioExtensions =
-        new([".wav", ".mp3", ".flac", ".aac", ".m4a", ".ogg", ".opus", ".wma", ".aif", ".aiff"],
-            StringComparer.OrdinalIgnoreCase);
     private readonly DispatcherQueueTimer previewPlaybackTimer;
     private MediaPlayer? previewPlayer;
     private bool updatingPreviewSeek;
@@ -35,7 +28,7 @@ public sealed partial class BrowserPane
     {
         if (entry.IsFolder || entry.IsLink) return false;
         string extension = Path.GetExtension(entry.Name);
-        return imageExtensions.Contains(extension) || videoExtensions.Contains(extension) || audioExtensions.Contains(extension);
+        return MarkdownMedia.ImageExtensions.Contains(extension) || MarkdownMedia.VideoExtensions.Contains(extension) || MarkdownMedia.AudioExtensions.Contains(extension);
     }
 
     private void UpdateImagePreview(ColumnNavigation? active)
@@ -277,8 +270,8 @@ public sealed partial class BrowserPane
             work.Token.ThrowIfCancellationRequested();
             previewDragFile = file;
             string extension = Path.GetExtension(path);
-            bool audio = audioExtensions.Contains(extension);
-            if (audio || videoExtensions.Contains(extension))
+            bool audio = MarkdownMedia.AudioExtensions.Contains(extension);
+            if (audio || MarkdownMedia.VideoExtensions.Contains(extension))
             {
                 StartPreviewMedia(file, audio);
                 return;
