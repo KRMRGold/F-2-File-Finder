@@ -346,8 +346,9 @@ public sealed partial class BrowserPane
             Error is not null ? $"{Error} Refresh or open Review." :
             Status is { } status ? status.SyncSkipReason(direction) : "Enable Git for this repository first.";
         public bool CanPull => SyncBlocker(GitSyncDirection.Pull) is null;
-        public bool CanPush => SyncBlocker(GitSyncDirection.Push) is null;
+        public string? CommitBlocker => Error ?? (Status is null ? "Enable Git first." : Status.CommitBlocker);
+        public bool CanPush => CommitBlocker is null || SyncBlocker(GitSyncDirection.Push) is null;
         public string PullHint => SyncBlocker(GitSyncDirection.Pull) ?? $"Fetch and fast-forward {Title}";
-        public string PushHint => SyncBlocker(GitSyncDirection.Push) ?? $"Push outgoing commits from {Title}";
+        public string PushHint => CommitBlocker is null ? "Review changes, commit or push" : SyncBlocker(GitSyncDirection.Push) ?? $"Push outgoing commits from {Title}";
     }
 }

@@ -416,6 +416,61 @@ try
             "Stage all stages every working tree change, including untracked files and tracked deletions");
     }
 
+    if (args is ["--commit-review", "--local"])
+    {
+        string fixture = Path.Combine(root, "commit-review");
+        string remote = Path.Combine(root, "review.git");
+        async Task GitFixture(params string[] arguments)
+        {
+            var start = new ProcessStartInfo("git.exe") { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = root };
+            foreach (var name in new[] { "GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "GIT_COMMON_DIR" })
+                start.Environment.Remove(name);
+            foreach (string argument in arguments) start.ArgumentList.Add(argument);
+            using var process = Process.Start(start)!;
+            await process.WaitForExitAsync();
+            if (process.ExitCode != 0) throw new IOException("Could not prepare a local Git fixture.");
+        }
+        await GitFixture("init", "--bare", "--initial-branch=main", remote);
+        await GitFixture("init", "--initial-branch=main", fixture);
+        await GitFixture("-C", fixture, "config", "user.name", "Fixture");
+        await GitFixture("-C", fixture, "config", "user.email", "test@example.invalid");
+        await GitFixture("-C", fixture, "config", "commit.gpgSign", "false");
+        await GitFixture("-C", fixture, "config", "core.hooksPath", ".git/no-hooks");
+        await GitFixture("-C", fixture, "commit", "--allow-empty", "-m", "First");
+        await GitFixture("-C", fixture, "remote", "add", "origin", remote);
+        await GitFixture("-C", fixture, "push", "-u", "origin", "main");
+        var repo = await GitRepository.FindAsync(fixture) ?? throw new IOException("Expected a disposable review fixture.");
+        GitStatus initial = await repo.StatusAsync();
+        Check(initial is { Ahead: 0, Behind: 0, Files.Count: 0 } && initial.Upstream is not null, "Review starts on a clean tracked fixture");
+        const string stagedPath = "staged.txt", addedPath = "[add] me.txt", remainingPath = "keep.txt";
+        await File.WriteAllTextAsync(Path.Combine(repo.Root, stagedPath), "staged");
+        await repo.StageAsync(stagedPath);
+        await File.WriteAllTextAsync(Path.Combine(repo.Root, stagedPath), "later edits");
+        await File.WriteAllTextAsync(Path.Combine(repo.Root, addedPath), "selected");
+        var stale = await repo.StatusAsync();
+        await File.WriteAllTextAsync(Path.Combine(repo.Root, remainingPath), "unselected");
+        var request = new GitCommitRequest("Review changes", [addedPath], false);
+        bool rejected = false;
+        try { await repo.CommitReviewedAsync(stale, request); }
+        catch (IOException) { rejected = true; }
+        var reviewed = await repo.StatusAsync();
+        Check(rejected && reviewed.Head == initial.Head && reviewed.Files.Count(f => f.IsStaged) == 1,
+            "Changed review is refused before staging");
+        await repo.CommitReviewedAsync(reviewed, request);
+        var local = await repo.StatusAsync();
+        Check(local.Ahead == 1 && local.Files.All(f => !f.IsStaged) &&
+            local.Files.Select(f => f.Path).ToHashSet().SetEquals([stagedPath, remainingPath]) &&
+            (await repo.OutgoingCommitsAsync(local)).Contains(request.Message),
+            "Local commit preserves later edits, includes selected paths and lists outgoing commits");
+        await repo.CommitReviewedAsync(local, new GitCommitRequest("Publish changes", [remainingPath], true));
+        var published = await repo.StatusAsync();
+        Check(published.Ahead == 0 && published.Head != local.Head && published.Files.Single().Path == stagedPath,
+            "Commit and push sends both commits to the disposable remote and leaves unselected changes");
+        foreach (string fixtureFolder in new[] { fixture, remote })
+            foreach (string file in Directory.EnumerateFiles(fixtureFolder, "*", SearchOption.AllDirectories))
+                File.SetAttributes(file, FileAttributes.Normal);
+    }
+
     if (args is ["--overview-sync", var projectsFixture])
     {
         var outgoing = await GitRepository.FindAsync(Path.Combine(projectsFixture, "outgoing")) ??

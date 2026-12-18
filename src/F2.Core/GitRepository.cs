@@ -18,6 +18,15 @@ public sealed record GitStatus(string Branch, string? Upstream, int Ahead, int B
     public bool Detached => Branch == "(detached)";
     public bool HasHead => Head is not null;
 
+    public string? CommitBlocker =>
+        IsMerging || IsRebasing || Files.Any(f => f.Conflict) ? "Finish the merge, rebase or conflict resolution in Review." :
+        Detached ? "Switch to a branch before committing." :
+        Files.Count == 0 ? "No changes to commit." : null;
+
+    public string? PushCommitBlocker =>
+        Upstream is null || !HasHead ? "A tracked branch with a commit is required to push." :
+        Behind > 0 ? "Review incoming commits before pushing." : null;
+
     public string? SyncSkipReason(GitSyncDirection direction)
     {
         if (IsMerging || IsRebasing || Files.Any(file => file.Conflict))
@@ -43,7 +52,7 @@ public enum GitDiffView { Changes, Staged, Outgoing, Incoming }
 
 public sealed record GitImagePair(byte[]? Before, byte[]? After);
 
-public sealed class GitRepository
+public sealed partial class GitRepository
 {
     private readonly string git;
     private readonly string gitDirectory;
