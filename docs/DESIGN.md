@@ -8,7 +8,7 @@
 >
 > **Development workflow:** Development State Machine Workflow, initially adopted at **v1.9.2**
 >
-> **Implementation status:** WinUI prototype candidate 0.29.0. See the [development record](DEVELOPMENT.md) for build and verification results.
+> **Implementation status:** WinUI prototype candidate 0.30.0. See the [development record](DEVELOPMENT.md) for build and verification results.
 
 
 ## 1. Purpose
@@ -90,7 +90,7 @@ Current file-browser features include:
 - Rename, create, copy, move, and delete local files and folders; restore deleted items from the Windows Recycle Bin and undo or redo supported operations in the current session.
 - Search the active folder and its subfolders by name, pin favorite locations, and restore the previous column session.
 - Automatic updates to open and expanded folders and active search results when files change.
-- In-app previews for images, animated GIFs, audio, and video. Playback is paused until requested; media formats depend on Windows codecs.
+- In-app previews for images, animated GIFs, audio, and video. Playback starts on request by default. The media viewer remembers Autoplay and Loop independently. Supported formats depend on Windows codecs.
 - An integrated text editor with Markdown preview and multiple document buffers, and a Git workspace (usage details in [development record](DEVELOPMENT.md)).
 
 Previewing an item must not execute it or open another application. Opening externally remains an explicit action. Long names, inaccessible folders, removed items, and large directories must be handled without losing valid browsing context.

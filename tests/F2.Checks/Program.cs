@@ -270,6 +270,16 @@ try
     Check(!File.Exists(draftPath) && await File.ReadAllTextAsync(draft.Path) == "unsaved while moving",
         "Saving an open document after its folder moves writes to the new path");
 
+    Check(MediaDisplay.PlaybackTime(TimeSpan.Zero, TimeSpan.Zero) == "0:00 / --:--" &&
+        MediaDisplay.PlaybackTime(TimeSpan.FromSeconds(61.9), TimeSpan.FromSeconds(195)) == "1:01 / 3:15",
+        "Playback time shows elapsed and total minutes with a placeholder while loading");
+    Check(MediaDisplay.PlaybackTime(TimeSpan.FromSeconds(3723), TimeSpan.FromSeconds(7350)) == "1:02:03 / 2:02:30" &&
+        MediaDisplay.PlaybackTime(TimeSpan.FromSeconds(11), TimeSpan.FromSeconds(10)) == "0:10 / 0:10",
+        "Playback clocks retain hours and cap the final position at the duration");
+    Check(MediaDisplay.FileSize(0) == "0 B" && MediaDisplay.FileSize(1023) == "1023 B" &&
+        MediaDisplay.FileSize(1536) == "1.5 KB" && MediaDisplay.FileSize(1048576) == "1 MB" &&
+        MediaDisplay.FileSize(4294967296L) == "4 GB", "Media file sizes cover bytes through large videos");
+
     string markdown = Path.Combine(root, "README.md");
     var clip = MarkdownMedia.Resolve(markdown, "media/short%20clip.MP4#intro");
     Check(clip is { Kind: MediaKind.Video, Remote: null } &&

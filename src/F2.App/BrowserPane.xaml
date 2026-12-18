@@ -243,7 +243,7 @@
             <Grid ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="2*" />
-                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition x:Name="PreviewDetailsColumn" Width="*" MinWidth="216" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <Border CornerRadius="4" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
@@ -269,16 +269,37 @@
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <Button x:Name="PreviewPlay" Content="Play" Click="TogglePreviewPlayback"
+                        <Button x:Name="PreviewPlay" Width="52" Content="Play" Click="TogglePreviewPlayback"
                                 Height="27" MinHeight="0" Padding="7,0" FontSize="12" IsEnabled="False" />
-                        <Slider x:Name="PreviewSeek" Grid.Column="1" VerticalAlignment="Center"
+                        <Slider x:Name="PreviewSeek" Grid.Column="1" MinWidth="0" VerticalAlignment="Center"
                                 Minimum="0" Maximum="1" StepFrequency="0.1" IsThumbToolTipEnabled="False"
                                 IsEnabled="False" ValueChanged="SeekPreview"
                                 AutomationProperties.Name="Playback position" />
+                        <TextBlock x:Name="PreviewTime" Grid.Column="2" FontSize="11" VerticalAlignment="Center"
+                                   ToolTipService.ToolTip="Elapsed / total time" />
                     </Grid>
-                    <Button Content="Open with…" Click="OpenPreviewWith" Height="27" MinHeight="0"
-                            Padding="7,0" FontSize="12" />
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <Button Content="Open with…" Click="OpenPreviewWith" Height="27" MinHeight="0"
+                                Padding="7,0" FontSize="12" />
+                        <ToggleButton x:Name="PreviewAutoplay" Content="Autoplay" Click="TogglePreviewAutoplay"
+                                      Height="27" MinHeight="0" Padding="7,0" FontSize="12"
+                                      Visibility="{Binding Visibility, ElementName=PreviewPlaybackControls}"
+                                      ToolTipService.ToolTip="Start audio and video automatically when selected" />
+                        <ToggleButton x:Name="PreviewLoop" Content="Loop" Click="TogglePreviewLoop"
+                                      Height="27" MinHeight="0" Padding="7,0" FontSize="12"
+                                      Visibility="{Binding Visibility, ElementName=PreviewPlaybackControls}"
+                                      ToolTipService.ToolTip="Repeat the current audio or video" />
+                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center"
+                                    Visibility="{Binding Visibility, ElementName=PreviewPlaybackControls}">
+                            <FontIcon Glyph="&#xE767;" FontSize="13" />
+                            <Slider x:Name="PreviewVolume" Width="76" MinWidth="0" Height="27" MinHeight="0"
+                                    Minimum="0" Maximum="100" Value="100" StepFrequency="1"
+                                    AutomationProperties.Name="Preview volume" ToolTipService.ToolTip="Preview volume (%)"
+                                    ValueChanged="ChangePreviewVolume" />
+                        </StackPanel>
+                    </StackPanel>
                 </StackPanel>
                 <Button Grid.Column="2" VerticalAlignment="Top" Style="{StaticResource ToolbarIcon}"
                         Click="HideImagePreview" ToolTipService.ToolTip="Hide media preview" AutomationProperties.Name="Hide media preview">
@@ -463,8 +484,12 @@
                                 </StackPanel>
                                 <Button Grid.Column="1" Content="{Binding ReviewLabel}" Click="ReviewGitOverviewRow"
                                         Padding="7,2" FontSize="11" VerticalAlignment="Center" />
-                                <Button Grid.Column="2" Content="{Binding SyncLabel}" Visibility="{Binding SyncVisibility}"
-                                        Click="SyncGitOverviewRow" Padding="7,2" FontSize="11" VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                    <Button Content="Pull" Click="PullGitOverviewRow" IsEnabled="{Binding CanPull}"
+                                            ToolTipService.ToolTip="{Binding PullHint}" Padding="7,2" FontSize="11" />
+                                    <Button Content="Push" Click="PushGitOverviewRow" IsEnabled="{Binding CanPush}"
+                                            ToolTipService.ToolTip="{Binding PushHint}" Padding="7,2" FontSize="11" />
+                                </StackPanel>
                                 <Button Grid.Column="3" Content="Hide" Click="HideGitRepository"
                                         Padding="7,2" FontSize="11" VerticalAlignment="Center"
                                         AutomationProperties.Name="Hide repository" ToolTipService.ToolTip="Hide from repository overview" />

@@ -88,6 +88,9 @@ public sealed partial class BrowserPane : UserControl
     {
         InitializeComponent();
         AddHandler(KeyDownEvent, new KeyEventHandler(FileKeyDown), handledEventsToo: true);
+        PreviewAutoplay.IsChecked = File.Exists(AutoplaySetting);
+        PreviewLoop.IsChecked = File.Exists(LoopSetting);
+        LoadPreviewVolume();
         WireFileDrag();
         WireGitSelectionDrag();
         PathBox.AddHandler(PointerReleasedEvent, new PointerEventHandler(SelectAddress), handledEventsToo: true);

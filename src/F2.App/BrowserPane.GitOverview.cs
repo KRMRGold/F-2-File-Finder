@@ -210,17 +210,11 @@ public sealed partial class BrowserPane
     private static bool CanFetchOverview(GitStatus status) =>
         !status.Detached && status.Upstream is not null;
 
-    private static string? OverviewSyncAction(GitStatus status)
-    {
-        if (status.Behind > 0 && status.SyncSkipReason(GitSyncDirection.Pull) is null) return "Pull";
-        return status.SyncSkipReason(GitSyncDirection.Push) is null ? "Push" : null;
-    }
-
     private static GitRepositoryRow MakeOverviewRow(string root, GitStatus? status, string? error = null)
     {
         if (status is null)
         {
-            return new GitRepositoryRow(root, error ?? "Enable Git to see status", null, null, error, Priority: 2);
+            return new GitRepositoryRow(root, error ?? "Enable Git to see status", null, error, Priority: 2);
         }
 
         var details = new List<string> { status.Branch };
@@ -239,7 +233,7 @@ public sealed partial class BrowserPane
         if (!pending && (status.Upstream is not null || status.Detached)) details.Add("Clean");
         if (error is not null) details.Add("Remote check failed");
         return new GitRepositoryRow(root, string.Join(" · ", details), status,
-            error is null ? OverviewSyncAction(status) : null, error, Priority: pending || error is not null ? 0 : 1);
+            error, Priority: pending || error is not null ? 0 : 1);
     }
 
     private void RenderGitOverview()
@@ -340,7 +334,7 @@ public sealed partial class BrowserPane
         GitStatusChanged?.Invoke();
     }
 
-    private sealed record GitRepositoryRow(string Root, string Summary, GitStatus? Status, string? SyncLabel,
+    private sealed record GitRepositoryRow(string Root, string Summary, GitStatus? Status,
         string? Error, int Priority)
     {
         public bool Missing { get; init; }
@@ -348,6 +342,12 @@ public sealed partial class BrowserPane
         public string Title => FolderName(Root);
         public string ReviewLabel => Missing ? "Remove" : Unavailable ? "Retry" : Status is null && Error is null ? "Set up" : "Review";
         public string Tooltip => Error is null ? Root : $"{Root}\n{Error}";
-        public Visibility SyncVisibility => SyncLabel is null ? Visibility.Collapsed : Visibility.Visible;
+        public string? SyncBlocker(GitSyncDirection direction) =>
+            Error is not null ? $"{Error} Refresh or open Review." :
+            Status is { } status ? status.SyncSkipReason(direction) : "Enable Git for this repository first.";
+        public bool CanPull => SyncBlocker(GitSyncDirection.Pull) is null;
+        public bool CanPush => SyncBlocker(GitSyncDirection.Push) is null;
+        public string PullHint => SyncBlocker(GitSyncDirection.Pull) ?? $"Fetch and fast-forward {Title}";
+        public string PushHint => SyncBlocker(GitSyncDirection.Push) ?? $"Push outgoing commits from {Title}";
     }
 }

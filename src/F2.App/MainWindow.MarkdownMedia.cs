@@ -107,6 +107,10 @@ public sealed partial class MainWindow
             var bar = new Grid { ColumnSpacing = 6 };
             bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             bar.ColumnDefinitions.Add(new ColumnDefinition());
+            bar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var clock = new TextBlock { FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
+            Grid.SetColumn(clock, 2);
+            bar.Children.Add(clock);
             var toggle = new Button { Content = "Play", FontSize = 12, MinHeight = 0, Height = 27,
                 Padding = new Thickness(7, 0, 7, 0), Width = 54 };
             var seek = new Slider { StepFrequency = 0.1, IsThumbToolTipEnabled = false, MinWidth = 0,
@@ -124,6 +128,7 @@ public sealed partial class MainWindow
                 updating = true;
                 try
                 {
+                    clock.Text = MediaDisplay.PlaybackTime(session.Position, session.NaturalDuration);
                     double duration = session.NaturalDuration.TotalSeconds;
                     seek.IsEnabled = session.CanSeek && duration > 0;
                     seek.Maximum = Math.Max(0.1, duration);

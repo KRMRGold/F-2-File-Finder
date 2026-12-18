@@ -47,12 +47,16 @@ public sealed partial class BrowserPane
     private GitRepositoryRow[] GetOverviewSelection() =>
         GitOverviewList.SelectedItems.OfType<GitRepositoryRow>().OrderBy(row => row.Root, LocalPaths.Comparer).ToArray();
 
-    private async void SyncGitOverviewRow(object sender, RoutedEventArgs args)
+    private async void PullGitOverviewRow(object sender, RoutedEventArgs args)
     {
-        if (sender is FrameworkElement { DataContext: GitRepositoryRow { SyncLabel: { } label } row })
-        {
-            await SyncOverviewAsync([row], label == "Pull" ? GitSyncDirection.Pull : GitSyncDirection.Push, batch: false);
-        }
+        if (sender is FrameworkElement { DataContext: GitRepositoryRow row })
+            await SyncOverviewAsync([row], GitSyncDirection.Pull, batch: false);
+    }
+
+    private async void PushGitOverviewRow(object sender, RoutedEventArgs args)
+    {
+        if (sender is FrameworkElement { DataContext: GitRepositoryRow row })
+            await SyncOverviewAsync([row], GitSyncDirection.Push, batch: false);
     }
 
     private async Task SyncOverviewAsync(GitRepositoryRow[] rows, GitSyncDirection direction, bool batch)
@@ -154,9 +158,7 @@ public sealed partial class BrowserPane
 
     private static OverviewSyncPlan MakeOverviewSyncPlan(GitRepositoryRow row, GitSyncDirection direction)
     {
-        string? skip = row.Error is not null ? $"{row.Error} Refresh or open Review." :
-            row.Status is { } status ? status.SyncSkipReason(direction) : "Enable Git for this repository first.";
-        return new OverviewSyncPlan(row, direction, skip);
+        return new OverviewSyncPlan(row, direction, row.SyncBlocker(direction));
     }
 
     private async Task<GitBatchResult> ExecuteOverviewSyncAsync(OverviewSyncPlan item, GitSyncDirection direction)

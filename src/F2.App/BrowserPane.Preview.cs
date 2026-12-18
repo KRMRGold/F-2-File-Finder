@@ -16,6 +16,15 @@ namespace F2.App;
 
 public sealed partial class BrowserPane
 {
+    private static readonly string AutoplaySetting = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "F-2", "autoplay.enabled");
+    private static readonly string LoopSetting = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "F-2", "loop.enabled");
+
+    private static readonly string VolumeSetting = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "F-2", "volume.txt");
+    private bool previewVolumeChanged;
+
     private readonly DispatcherQueueTimer previewPlaybackTimer;
     private MediaPlayer? previewPlayer;
     private bool updatingPreviewSeek;
@@ -137,18 +146,24 @@ public sealed partial class BrowserPane
         }
     }
 
-    private void StartPreviewMedia(StorageFile file, bool audio)
+    private void StartPreviewMedia(StorageFile file, bool audio, string size)
     {
         string mediaKind = audio ? "Audio" : "Video";
-        PreviewSize.Text = $"{mediaKind} · {file.FileType.TrimStart('.').ToUpperInvariant()}";
+        PreviewSize.Text = $"{mediaKind} · {file.FileType.TrimStart('.').ToUpperInvariant()} · {size}";
         AutomationProperties.SetName(PreviewMedia, $"{mediaKind} preview");
-        var player = new MediaPlayer { AutoPlay = false };
+        var player = new MediaPlayer
+        {
+            AutoPlay = false,
+            IsLoopingEnabled = PreviewLoop.IsChecked == true,
+            Volume = PreviewVolume.Value / 100
+        };
         previewPlayer = player;
         player.MediaOpened += (_, _) => DispatcherQueue.TryEnqueue(() =>
         {
             if (previewPlayer != player) return;
             PreviewState.Text = "";
             PreviewPlay.IsEnabled = true;
+            if (PreviewAutoplay.IsChecked == true) player.Play();
             UpdatePreviewPlayback();
         });
         player.PlaybackSession.PlaybackStateChanged += (_, _) => DispatcherQueue.TryEnqueue(() =>
@@ -174,6 +189,9 @@ public sealed partial class BrowserPane
         {
             PreviewMedia.SetMediaPlayer(player);
             PreviewMedia.Visibility = Visibility.Visible;
+            PreviewCard.MinHeight = 138;
+            PreviewDetailsColumn.Width = new GridLength(302);
+            PreviewTime.Text = MediaDisplay.PlaybackTime(TimeSpan.Zero, TimeSpan.Zero);
             PreviewPlaybackControls.Visibility = Visibility.Visible;
             player.Source = MediaSource.CreateFromStorageFile(file);
         }
@@ -187,6 +205,13 @@ public sealed partial class BrowserPane
     private void StopPreviewMedia()
     {
         PreviewMedia.Visibility = PreviewPlaybackControls.Visibility = Visibility.Collapsed;
+        PreviewCard.MinHeight = 0;
+        PreviewDetailsColumn.Width = new GridLength(1, GridUnitType.Star);
+        if (previewVolumeChanged)
+        {
+            SavePlaybackSetting(VolumeSetting, "volume", true, ((int)PreviewVolume.Value).ToString());
+            previewVolumeChanged = false;
+        }
         previewPlaybackTimer.Stop();
         PreviewPlay.Content = "Play";
         PreviewPlay.IsEnabled = PreviewSeek.IsEnabled = false;
@@ -196,6 +221,57 @@ public sealed partial class BrowserPane
         var source = player.Source as MediaSource;
         player.Dispose();
         source?.Dispose();
+    }
+
+    private void TogglePreviewAutoplay(object sender, RoutedEventArgs args)
+    {
+        bool enabled = PreviewAutoplay.IsChecked == true;
+        if (enabled && PreviewPlay.IsEnabled) previewPlayer?.Play();
+        SavePlaybackSetting(AutoplaySetting, "Autoplay", enabled);
+    }
+
+    private void TogglePreviewLoop(object sender, RoutedEventArgs args)
+    {
+        bool enabled = PreviewLoop.IsChecked == true;
+        if (previewPlayer is { } player) player.IsLoopingEnabled = enabled;
+        SavePlaybackSetting(LoopSetting, "Loop", enabled);
+    }
+
+    private void LoadPreviewVolume()
+    {
+        try
+        {
+            if (File.Exists(VolumeSetting) && int.TryParse(File.ReadAllText(VolumeSetting), out int volume))
+                PreviewVolume.Value = Math.Clamp(volume, 0, 100);
+        }
+        catch (Exception error) when (IsFileError(error))
+        {
+            // Keep the default volume when the preference is unavailable.
+        }
+    }
+
+    private void ChangePreviewVolume(object sender, RangeBaseValueChangedEventArgs args)
+    {
+        if (previewPlayer is not { } player) return;
+        player.Volume = args.NewValue / 100;
+        previewVolumeChanged = true;
+    }
+
+    private void SavePlaybackSetting(string path, string name, bool enabled, string value = "")
+    {
+        try
+        {
+            if (enabled)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(path, value);
+            }
+            else File.Delete(path);
+        }
+        catch (Exception error) when (IsFileError(error))
+        {
+            ShowNotice($"Could not remember {name}. The change applies to this session only.");
+        }
     }
 
     private void TogglePreviewPlayback(object sender, RoutedEventArgs args)
@@ -210,6 +286,7 @@ public sealed partial class BrowserPane
         if (previewPlayer is not { } player) return;
         var session = player.PlaybackSession;
         PreviewPlay.Content = session.PlaybackState == MediaPlaybackState.Playing ? "Pause" : "Play";
+        PreviewTime.Text = MediaDisplay.PlaybackTime(session.Position, session.NaturalDuration);
         double duration = session.NaturalDuration.TotalSeconds;
         updatingPreviewSeek = true;
         try
@@ -265,7 +342,15 @@ public sealed partial class BrowserPane
         previewWork = work;
         try
         {
-            await Task.Run(() => LocalPaths.RequireOrdinaryPath(path), work.Token);
+            long bytes = await Task.Run(() =>
+            {
+                LocalPaths.RequireOrdinaryPath(path);
+                return new FileInfo(path).Length;
+            }, work.Token);
+            work.Token.ThrowIfCancellationRequested();
+            string size = MediaDisplay.FileSize(bytes);
+            PreviewSize.Text = size;
+            ToolTipService.SetToolTip(PreviewSize, $"{bytes:N0} bytes");
             StorageFile file = await StorageFile.GetFileFromPathAsync(path).AsTask(work.Token);
             work.Token.ThrowIfCancellationRequested();
             previewDragFile = file;
@@ -273,7 +358,7 @@ public sealed partial class BrowserPane
             bool audio = MarkdownMedia.AudioExtensions.Contains(extension);
             if (audio || MarkdownMedia.VideoExtensions.Contains(extension))
             {
-                StartPreviewMedia(file, audio);
+                StartPreviewMedia(file, audio, size);
                 return;
             }
 
@@ -286,7 +371,7 @@ public sealed partial class BrowserPane
                 {
                     PreviewImage.Source = status == SvgImageSourceLoadStatus.Success ? svg : null;
                     PreviewState.Text = PreviewImage.Source is null ? "SVG preview unavailable" : "";
-                    PreviewSize.Text = "SVG";
+                    PreviewSize.Text = $"SVG · {size}";
                 }
                 return;
             }
@@ -305,7 +390,7 @@ public sealed partial class BrowserPane
                 if (!work.IsCancellationRequested)
                 {
                     PreviewImage.Source = animation;
-                    PreviewSize.Text = $"{decoder.OrientedPixelWidth:N0} × {decoder.OrientedPixelHeight:N0} · GIF";
+                    PreviewSize.Text = $"{decoder.OrientedPixelWidth:N0} × {decoder.OrientedPixelHeight:N0} · GIF · {size}";
                     PreviewState.Text = "";
                 }
                 return;
@@ -324,7 +409,7 @@ public sealed partial class BrowserPane
             if (!work.IsCancellationRequested)
             {
                 PreviewImage.Source = source;
-                PreviewSize.Text = $"{decoder.OrientedPixelWidth:N0} × {decoder.OrientedPixelHeight:N0}";
+                PreviewSize.Text = $"{decoder.OrientedPixelWidth:N0} × {decoder.OrientedPixelHeight:N0} · {size}";
                 PreviewState.Text = "";
             }
         }
