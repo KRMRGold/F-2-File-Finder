@@ -29,7 +29,7 @@ These are stage-specific supporting modules, not additional workflow versions or
 
 ### Current state
 
-- **Application candidate 0.31.0** targets Windows 11 x64. The unsigned 0.26.0 setup was built and its payload launched. The last full installation test was for 0.18.0.
+- **Application candidate 0.31.1** targets Windows 11 x64. The unsigned local setup upgraded 0.31.0 to 0.31.1. The last full installation test was for 0.18.0.
 - Each column has an inline tree, independent history, and an Up button. The workspace uses shared selection and cancellable reads to populate virtualized WinUI lists.
 - The browser supports local drive paths. Folder links are labeled and can be activated explicitly to open their resolved target as a new browsing root. To edit a linked file, browse to the original.
 - The editor supports multiple buffers and UTF-8 with or without BOM. It wraps lines to fit the resizable pane and prompts before closing a buffer with unsaved changes. Existing LF or CRLF is preserved. Mixed line endings, binary content, and files over the provisional 1 MiB limit are declined. Files without existing line breaks use LF when edited. A save compares Windows file identity and a content fingerprint and stages a same-directory replacement. A concurrent rename in the interval between the final check and replacement remains a limitation.
@@ -82,6 +82,11 @@ dotnet run --project .\tests\F2.Checks\F2.Checks.csproj
 ~~~
 
 For everyday operation, see the [usage guide](USAGE.md).
+
+### Verification for 0.31.1
+
+- Verified the local upgrade and launch. All 553 installed files matched the Release payload. The 32 px icons extracted from the Debug and installed executables, setup and uninstaller matched the project icon. The Start menu shortcut uses the installed executable.
+- Local installer SHA-256 was 71633d6c5c7611679ead816742705d2927eef962f9a63d319b77fac2a98859e9.
 
 ### Verification for 0.31.0
 

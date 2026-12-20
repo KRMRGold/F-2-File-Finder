@@ -22,6 +22,8 @@ VIAddVersionKey "LegalCopyright" ""
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\F-2"
 !define MUI_ABORTWARNING
 
+!define MUI_ICON "${__FILEDIR__}\..\src\F2.App\F-2.ico"
+!define MUI_UNICON "${__FILEDIR__}\..\src\F2.App\F-2.ico"
 !insertmacro MUI_PAGE_WELCOME
 !ifdef END_USER_TERMS
     !define MUI_LICENSEPAGE_CHECKBOX
@@ -64,7 +66,7 @@ Section "F-2 and Start menu shortcut" App
     SetOutPath "$INSTDIR\app"
     !include "${PAYLOAD_INSTALL}"
     SetOutPath "$INSTDIR\app"
-    CreateShortCut "$SMPROGRAMS\F-2 File Explorer.lnk" "$INSTDIR\app\F-2.exe" "" "$SYSDIR\shell32.dll" 4
+    CreateShortCut "$SMPROGRAMS\F-2 File Explorer.lnk" "$INSTDIR\app\F-2.exe" "" "$INSTDIR\app\F-2.exe" 0
 
     WriteUninstaller "$INSTDIR\Uninstall.exe"
     WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "F-2 File Explorer"
@@ -79,7 +81,7 @@ SectionEnd
 
 Section /o "Desktop shortcut" Desktop
     SetOutPath "$INSTDIR\app"
-    CreateShortCut "$DESKTOP\F-2 File Explorer.lnk" "$INSTDIR\app\F-2.exe" "" "$SYSDIR\shell32.dll" 4
+    CreateShortCut "$DESKTOP\F-2 File Explorer.lnk" "$INSTDIR\app\F-2.exe" "" "$INSTDIR\app\F-2.exe" 0
     WriteRegDWORD HKCU "${UNINSTALL_KEY}" "DesktopShortcut" 1
 SectionEnd
 

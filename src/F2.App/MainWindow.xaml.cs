@@ -26,7 +26,7 @@ public sealed partial class MainWindow : Window
         Browser.PlaceToolbar(ToolbarHost);
         Browser.ShowEditorRequested += ShowEditor;
         AppWindow.Resize(new SizeInt32(1150, 730));
-        AppWindow.SetIcon("shell32.dll,-4");
+        AppWindow.SetIcon(System.IO.Path.Combine(AppContext.BaseDirectory, "F-2.ico"));
         AppWindow.Closing += WindowClosing;
         Closed += (_, _) =>
         {

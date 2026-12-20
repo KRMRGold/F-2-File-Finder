@@ -13,7 +13,8 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>F-2</AssemblyName>
     <RootNamespace>F2.App</RootNamespace>
-    <Version>0.31.0</Version>
+    <Version>0.31.1</Version>
+    <ApplicationIcon>F-2.ico</ApplicationIcon>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
@@ -29,6 +30,7 @@
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.0" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.4654" />
     <ProjectReference Include="../F2.Core/F2.Core.csproj" />
+    <Content Include="F-2.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Manifest Include="$(ApplicationManifest)" />
   </ItemGroup>
 </Project>
