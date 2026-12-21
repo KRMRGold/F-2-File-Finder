@@ -127,6 +127,18 @@ Core horizontal navigation, file operations, editing, previews, search, favorite
 
 Keep additions focused on the existing direct browsing and editing experience.
 
+### Repository backup and recovery (proposed)
+
+Extend the existing Git workspace's selected-repository batch actions with **Backup**, not another repository manager. The first version is local, manually initiated and uses Git already available on the machine. No changes to remote repositories, rulesets or account permissions.
+
+- Select repositories already discovered by F-2; choose an explicit backup destination such as an external drive. Show destination identity, available space and selected scope; warn when the destination is on the same drive or accessible to an agent. Use a unique dated snapshot per repository, never overwrite the previous completed backup. Keep private history local; no cloud upload by default.
+- Commit history: use Git mirror clone/bundle from the local repository to preserve available refs, branches and tags. Clearly distinguish local versus remote-only commits; do not pull, push or modify the source as a side effect. Preserve any intended uncommitted changes and untracked files through a separately previewed local workspace snapshot; exclude sensitive or bulky paths only with visible exclusions. LFS payloads, submodule repositories, GitHub issues/wiki/release assets and other remote metadata need separate coverage; do not claim a Git-only backup captures them.
+- Reuse Git workspace discovery, selection and batch feedback; run asynchronously with cancel and per-repo progress. Display last successful verified backup, source revision, newer changes, destination unavailable, partial or failed. Validate destination and reject overlapping source/backup paths. Write to a temporary destination, verify Git object/ref integrity and record a manifest before marking completed. On failure retain prior valid backups; never delete old generations automatically or mirror remote deletions.
+- Restore preview: choose a recorded snapshot, show revisions, omissions and local changed files; restore to a new folder by default, verify checkout and expected files. Existing-folder overwrite or remote publication is separate and never implicit. Test a restore on disposable repos (including changed history, removed source, dirty files, missing drive, partial copy, cancellation and corrupt backup). A copied file or successful Git command is not proof of full recovery.
+- Start with manual dated Git-only backups and test restore. Add opt-in workspace snapshots and optional deduplication/retention only after reliability is demonstrated; no background backup or automatic pruning in the first version. Recommend disconnecting the external drive when done; F-2 cannot guarantee isolation for backups mounted under the same user account.
+
+Related: [GitHub's mirror backup guidance](https://docs.github.com/en/repositories/archiving-a-github-repository/backing-up-a-repository), [MetaModules data recovery](https://github.com/KRMRGold/MetaModules/blob/main/modules/data-lifecycle-and-recovery.md), [RepoGuard](https://github.com/KRMRGold/RepoGuard) for complementary read-only protection auditing. No implementation or tested backup behavior is claimed.
+
 ## 7. Prior Art and Design References
 
 F-2 should learn from established implementations while keeping its own implementation and scope deliberate.
