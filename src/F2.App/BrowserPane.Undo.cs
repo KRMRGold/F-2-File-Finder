@@ -89,7 +89,7 @@ public sealed partial class BrowserPane
                 {
                     if (HasOpenDocuments?.Invoke([item.Path]) == true)
                     {
-                        throw new IOException("Close the affected editor tabs before changing this item.");
+                        throw new IOException("Save or discard unsaved edits in the affected files before changing this item.");
                     }
                     await Task.Run(() => copy.RequireUnchanged(item.Path));
                     RecycleResult removed = await RecycleBin.SendAsync([item.Path], ShellOwner);

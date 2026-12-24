@@ -8,7 +8,7 @@
 >
 > **Development workflow:** Development State Machine Workflow, initially adopted at **v1.9.2**
 >
-> **Implementation status:** WinUI prototype candidate 0.32.2. See the [development record](DEVELOPMENT.md) for build and verification results.
+> **Implementation status:** WinUI prototype candidate 0.33.0. See the [development record](DEVELOPMENT.md) for build and verification results.
 
 
 ## 1. Purpose
@@ -53,7 +53,7 @@ This combines expand-in-place navigation inspired by [GNU Emacs Dired](https://w
 - Click a column heading or one of its rows to make it active. The highlighted heading identifies which column the address bar, folder picker, Back, Forward, Refresh, and Move here apply to. Back and Forward use that column’s history.
 - Drag a column by its title to reorder it. The column keeps its folder, expansion state, width, and history.
 - Close an individual column with the button in its header. A workspace keeps at least one column open.
-- Select a file to focus it. Double-click or press Enter to open a supported file in the editor.
+- Select a file to focus it. Text and code files show in the preview card as an editable page between narrow black side strips — that page is the editor area, with a Save button; wheel on the page scrolls the text, wheel on the sides cycles previewable files. Double-click or press Enter still opens the editor pane (tabs, Markdown preview, Git conflict resolution). A file has one buffer: while it is open in an editor tab the page is read-only, and unsaved inline edits must be saved before opening it in a tab.
 
 ### 3.3 Selection and moving
 
@@ -196,7 +196,7 @@ Keep responsibilities separate:
 3. **Document/buffer service:** own open document buffers, per-buffer content, associated file paths, dirty state, and save/close lifecycle. Coordinate document loading, saving, external-change detection, and unsaved-change protection. Expose clear open, save, and close operations with change notifications. Keep document state independent of navigation state.
 4. **Presentation:** render inline trees, horizontal columns, and the integrated editor from their respective state models. Store view-specific scroll, column sizing, and presentation details separately. Presentation changes must not silently mutate navigation or document state.
 5. **Git workspace:** discover repositories, maintain approval and hidden-list state, and delegate reviewed operations to the core Git service. The Git panel follows the active column or an explicit repository selection without redefining navigation.
-6. **Media preview:** load previews from the focused file using cancellable work and Windows media playback where appropriate. Previewing must not change contents or launch another application.
+6. **Media preview:** load previews from the focused file using cancellable work and Windows media playback where appropriate. Previewing must not change contents or launch another application; the text page edits only when the user types and saves explicitly.
 
 The navigation model is authoritative; neither the editor nor the Git or preview panels become a second source of truth for the active browsing location.
 

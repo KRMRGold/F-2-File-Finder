@@ -255,6 +255,17 @@ public sealed partial class BrowserPane
     private void ApplyMovedItem(string path, string destination, bool consumeCut)
     {
         navigation.ApplyMove(path, destination);
+        // Dirty inline buffers follow the file, like editor tabs do.
+        foreach (TextDocument buffer in inlineBuffers.Values.ToArray())
+        {
+            string moved = LocalPaths.RebaseMovedPath(buffer.Path, path, destination);
+            if (!LocalPaths.Comparer.Equals(moved, buffer.Path))
+            {
+                inlineBuffers.Remove(buffer.Path);
+                buffer.MoveTo(moved);
+                inlineBuffers[moved] = buffer;
+            }
+        }
         ItemMoved?.Invoke(path, destination);
         if (fileClipboard is { } clipboard && clipboard.Sources.Any(source => ContainsPath(path, source)))
         {

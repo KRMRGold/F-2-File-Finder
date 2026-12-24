@@ -10,8 +10,33 @@ public enum PreviewKind { Image, Video, Audio, Text }
 /// </summary>
 public static class PreviewFiles
 {
-    public static readonly IReadOnlySet<string> TextExtensions =
-        new HashSet<string>([".md", ".markdown", ".txt"], StringComparer.OrdinalIgnoreCase);
+    // Broad text/code set: the preview page is the inline editor for these.
+    // Classification is name-only; whether a given file can actually be
+    // edited (UTF-8, size, line endings) is decided when it is opened, and
+    // files that cannot be edited fall back to a read-only preview.
+    public static readonly IReadOnlySet<string> TextExtensions = new HashSet<string>(
+    [
+        ".md", ".markdown", ".mdx", ".txt", ".text", ".rst", ".tex", ".log", ".csv", ".tsv",
+        ".cs", ".csx", ".fs", ".fsx", ".vb", ".csproj", ".fsproj", ".vbproj", ".props", ".targets",
+        ".sln", ".xaml", ".axaml", ".razor", ".cshtml",
+        ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".vue", ".svelte", ".astro",
+        ".json", ".jsonc", ".html", ".htm", ".css", ".scss", ".sass", ".less",
+        ".xml", ".plist", ".yml", ".yaml", ".toml", ".ini", ".cfg", ".conf", ".properties",
+        ".sh", ".bash", ".zsh", ".ps1", ".psm1", ".psd1", ".bat", ".cmd",
+        ".py", ".rb", ".php", ".pl", ".lua", ".rs", ".go", ".java", ".kt", ".kts", ".scala",
+        ".c", ".h", ".cpp", ".hpp", ".cc", ".hh", ".swift", ".dart", ".groovy", ".gradle",
+        ".sql", ".tf", ".hcl", ".diff", ".patch", ".reg", ".inf", ".desktop", ".service",
+        ".gitignore", ".gitattributes", ".gitmodules", ".dockerignore", ".editorconfig",
+        ".license", ".example",
+    ], StringComparer.OrdinalIgnoreCase);
+
+    // Extensionless (or any-extension) names that are text by convention.
+    private static readonly IReadOnlySet<string> TextNames = new HashSet<string>(
+    [
+        "README", "LICENSE", "LICENCE", "COPYING", "NOTICE", "AUTHORS", "CHANGELOG",
+        "Makefile", "Dockerfile", "Containerfile", "CMakeLists.txt", "Justfile", "Rakefile",
+        ".gitignore", ".gitattributes", ".gitmodules", ".dockerignore", ".editorconfig",
+    ], StringComparer.OrdinalIgnoreCase);
 
     public static PreviewKind? Classify(string name)
     {
@@ -19,9 +44,20 @@ public static class PreviewFiles
         if (MarkdownMedia.ImageExtensions.Contains(extension)) return PreviewKind.Image;
         if (MarkdownMedia.VideoExtensions.Contains(extension)) return PreviewKind.Video;
         if (MarkdownMedia.AudioExtensions.Contains(extension)) return PreviewKind.Audio;
-        if (TextExtensions.Contains(extension)) return PreviewKind.Text;
+        if (TextExtensions.Contains(extension) || IsTextName(name))
+        {
+            return PreviewKind.Text;
+        }
         return null;
     }
+
+    private static bool IsTextName(string name) =>
+        TextNames.Contains(name) ||
+        TextNames.Contains(Path.GetFileNameWithoutExtension(name)) ||
+        name.StartsWith("LICENSE-", StringComparison.OrdinalIgnoreCase) ||
+        name.StartsWith("LICENCE-", StringComparison.OrdinalIgnoreCase) ||
+        name.StartsWith("COPYING-", StringComparison.OrdinalIgnoreCase) ||
+        name.StartsWith("README-", StringComparison.OrdinalIgnoreCase);
 
     public static bool IsPreviewable(string name) => Classify(name) is not null;
 

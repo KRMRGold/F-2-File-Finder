@@ -130,13 +130,29 @@ public sealed partial class BrowserPane
         TerminalInput.Focus(FocusState.Programmatic);
     }
 
-    private void CreateTerminalSession()
+    private void NewTerminalGitBashTab(object sender, RoutedEventArgs args) =>
+        NewTerminalSessionIn(TerminalShellKind.GitBash);
+
+    private void NewTerminalPowerShellTab(object sender, RoutedEventArgs args) =>
+        NewTerminalSessionIn(TerminalShellKind.PowerShell);
+
+    private void NewTerminalSessionIn(TerminalShellKind kind)
+    {
+        // Choosing a shell for a new tab also makes it the preferred shell,
+        // so the next plain + uses it too. Works while another session is
+        // busy running a server; the running session is untouched.
+        RememberPreferredShell(kind);
+        CreateTerminalSession(kind);
+        TerminalInput.Focus(FocusState.Programmatic);
+    }
+
+    private void CreateTerminalSession(TerminalShellKind? kind = null)
     {
         if (activeTerminal is { } previous)
         {
             previous.InputDraft = TerminalInput.Text;
         }
-        var session = new TerminalSession(++terminalCounter, preferredTerminalShell, ActiveFolderOrProfile());
+        var session = new TerminalSession(++terminalCounter, kind ?? preferredTerminalShell, ActiveFolderOrProfile());
         terminalSessions.Add(session);
         activeTerminal = session;
         RebuildTerminalTabs();
@@ -617,6 +633,20 @@ public sealed partial class BrowserPane
         TerminalInput.Focus(FocusState.Programmatic);
     }
 
+    private void RememberPreferredShell(TerminalShellKind kind)
+    {
+        preferredTerminalShell = kind;
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(TerminalShellSetting)!);
+            File.WriteAllText(TerminalShellSetting, kind == TerminalShellKind.PowerShell ? "powershell" : "git-bash");
+        }
+        catch (Exception error) when (IsFileError(error))
+        {
+            ShowNotice("Could not remember the shell choice. It applies to this session only.");
+        }
+    }
+
     private void ChooseTerminalGitBash(object sender, RoutedEventArgs args) =>
         ChooseTerminalShell(TerminalShellKind.GitBash);
 
@@ -630,16 +660,7 @@ public sealed partial class BrowserPane
             UpdateTerminalControls();
             return;
         }
-        preferredTerminalShell = kind;
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(TerminalShellSetting)!);
-            File.WriteAllText(TerminalShellSetting, kind == TerminalShellKind.PowerShell ? "powershell" : "git-bash");
-        }
-        catch (Exception error) when (IsFileError(error))
-        {
-            ShowNotice("Could not remember the shell choice. It applies to this session only.");
-        }
+        RememberPreferredShell(kind);
 
         if (session.Kind == kind)
         {

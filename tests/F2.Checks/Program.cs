@@ -292,6 +292,26 @@ try
           PreviewFiles.Classify("archive.zip") is null &&
           PreviewFiles.Classify("folder.md") == PreviewKind.Text,
         "Preview classification mixes text with images, audio and video");
+    Check(PreviewFiles.Classify("Program.cs") == PreviewKind.Text &&
+          PreviewFiles.Classify("F2.App.csproj") == PreviewKind.Text &&
+          PreviewFiles.Classify("app.tsx") == PreviewKind.Text &&
+          PreviewFiles.Classify("data.json") == PreviewKind.Text &&
+          PreviewFiles.Classify("style.scss") == PreviewKind.Text &&
+          PreviewFiles.Classify("deploy.ps1") == PreviewKind.Text &&
+          PreviewFiles.Classify("run.sh") == PreviewKind.Text &&
+          PreviewFiles.Classify("query.sql") == PreviewKind.Text &&
+          PreviewFiles.Classify("table.csv") == PreviewKind.Text &&
+          PreviewFiles.Classify(".env.example") == PreviewKind.Text &&
+          PreviewFiles.Classify("README") == PreviewKind.Text &&
+          PreviewFiles.Classify("LICENSE-MIT") == PreviewKind.Text &&
+          PreviewFiles.Classify("Makefile") == PreviewKind.Text &&
+          PreviewFiles.Classify("Dockerfile") == PreviewKind.Text &&
+          PreviewFiles.Classify(".gitignore") == PreviewKind.Text &&
+          PreviewFiles.Classify(".editorconfig") == PreviewKind.Text &&
+          PreviewFiles.Classify(".env") is null &&
+          PreviewFiles.Classify("setup.exe") is null &&
+          PreviewFiles.Classify("photo.png") == PreviewKind.Image,
+        "Inline editing covers code/config extensions and extensionless text names, not .env or binaries");
     List<int> forward = [];
     int atForward = 0;
     while (PreviewFiles.Step(mixed, atForward, 1, 1) is int nextForward && nextForward >= 0)

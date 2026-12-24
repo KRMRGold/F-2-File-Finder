@@ -18,7 +18,8 @@ public sealed class TextDocument
 
     public string Path { get; private set; }
 
-    internal void MoveTo(string path) => Path = path;
+    /// <summary>Follow a rename/move of the file on disk; buffer text is unchanged.</summary>
+    public void MoveTo(string path) => Path = path;
     public string Name => System.IO.Path.GetFileName(Path);
     public string Text { get; private set; }
     public bool IsDirty => Text != savedText;

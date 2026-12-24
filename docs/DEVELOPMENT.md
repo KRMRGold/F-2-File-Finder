@@ -29,7 +29,7 @@ These are stage-specific supporting modules, not additional workflow versions or
 
 ### Current state
 
-- **Application candidate 0.32.2** targets Windows 11 x64. It adds .md/.markdown/.txt to the media viewer's mixed wheel sequence and a piped terminal panel (Git Bash primary, PowerShell fallback) beside Git, built for background dev servers. The last full installation test was for 0.18.0.
+- **Application candidate 0.33.0** targets Windows 11 x64. The preview card's text page is now the inline editor area for all text/code files (wider page, Save button, unsaved buffers kept per file), the editor pane remains for tabs/Markdown preview/Git conflicts, and the terminal + button gained a chevron menu for new Git Bash/PowerShell tabs. The last full installation test was for 0.18.0.
 - Each column has an inline tree, independent history, and an Up button. The workspace uses shared selection and cancellable reads to populate virtualized WinUI lists.
 - The browser supports local drive paths. Folder links are labeled and can be activated explicitly to open their resolved target as a new browsing root. To edit a linked file, browse to the original.
 - The editor supports multiple buffers and UTF-8 with or without BOM. It wraps lines to fit the resizable pane and prompts before closing a buffer with unsaved changes. Existing LF or CRLF is preserved. Mixed line endings, binary content, and files over the provisional 1 MiB limit are declined. Files without existing line breaks use LF when edited. A save compares Windows file identity and a content fingerprint and stages a same-directory replacement. A concurrent rename in the interval between the final check and replacement remains a limitation.
@@ -83,10 +83,10 @@ dotnet run --project .\tests\F2.Checks\F2.Checks.csproj
 
 For everyday operation, see the [usage guide](USAGE.md).
 
-### Verification for 0.32.2
+### Verification for 0.33.0
 
-- Written by Muse on a Linux machine, where the WinUI app cannot build or run and no .NET SDK was available for the core checks. Alex's first Windows build of 0.32.0 failed on an ambiguous `Path` reference (Shapes vs System.IO) with a cascading XAML compiler error, and the core checks passed up to one failure: terminal scrollback trimming dropped a single huge line entirely instead of keeping its tail. 0.32.1 fixed both (Ellipse alias; nearby-line-boundary trim), Alex built and ran it, and gave design feedback: the text viewer should not differ from the editor, the text itself should scroll vertically with black side areas for file cycling, and the Terminal button should be a smaller icon.
-- 0.32.2 applies that design (editor-styled text page centered in the black frame, wheel on text scrolls text and wheel on the sides cycles files, icon-only terminal toggle with corner running dot) and has not been rebuilt on Windows yet. Needs Alex's pass: `dotnet build ./src/F2.App/F2.App.csproj`, then scroll a folder mixing mp3/md/png/txt/mp4 using the black sides, scroll a long text file over the page itself, double-click it into the editor, and run SoundThing's `npm run dev` in the terminal: hide the panel, open localhost, Stop and confirm the port frees, Restart, switch to PowerShell, and close F-2 with the server running to see the prompt.
+- Written by Muse on a Linux machine, where the WinUI app cannot build or run and no .NET SDK was available for the core checks. Alex built and ran 0.32.2 and asked for the text area to be wider with less black space, to be the editor area itself (edit directly, with a Save button) for all text, and for an easier way to get a PowerShell terminal tab.
+- 0.33.0 applies that (44px black side strips, inline editing backed by the same TextDocument as the editor pane, per-file unsaved buffers, read-only fallback for binary/oversized/mixed-ending files and for files open in an editor tab, terminal + chevron menu) and has not been built on Windows yet. Needs Alex's pass: `dotnet build ./src/F2.App/F2.App.csproj` and `dotnet run --project ./tests/F2.Checks/F2.Checks.csproj` (forward slashes in Git Bash), then edit a .md and a code file inline, wheel away and back with unsaved changes, Save with the button and with Ctrl+S, close F-2 with unsaved inline edits and see the prompt, confirm a conflicted file still opens the resolve editor, and use the terminal + menu to open a PowerShell tab while a Git Bash dev server is running.
 
 ### Verification for 0.31.1
 

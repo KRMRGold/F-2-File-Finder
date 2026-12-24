@@ -33,6 +33,63 @@ public sealed partial class BrowserPane
     private string? previewPath;
     private int previewWheelDelta;
 
+    // The text page is the inline editor. Dirty buffers are kept per path so
+    // wheeling or selecting away and back restores unsaved text; clean
+    // documents are dropped and reloaded from disk on the next visit.
+    private readonly Dictionary<string, TextDocument> inlineBuffers = new(LocalPaths.Comparer);
+    private TextDocument? inlineDocument;
+    private bool inlineReadOnly;
+    private bool inlineSaving;
+    private bool settingInlineText;
+    private string? inlineNote;
+
+    /// <summary>Set by MainWindow: is this file open in an editor tab?</summary>
+    internal Func<string, bool>? IsOpenInEditorTab { get; set; }
+
+    internal bool HasDirtyInlineBuffers => inlineBuffers.Values.Any(buffer => buffer.IsDirty);
+
+    internal IReadOnlyList<TextDocument> DirtyInlineBuffers =>
+        inlineBuffers.Values.Where(buffer => buffer.IsDirty).ToArray();
+
+    internal bool HasDirtyInlineBuffer(string path) =>
+        inlineBuffers.TryGetValue(path, out TextDocument? buffer) && buffer.IsDirty;
+
+    internal bool HasDirtyInlineBufferIn(string[] sources) => inlineBuffers.Values.Any(buffer =>
+        buffer.IsDirty && sources.Any(source => LocalPaths.Chain(source, buffer.Path).Count > 0));
+
+    internal bool InlinePageFocused =>
+        inlineDocument is not null && PreviewText.FocusState != FocusState.Unfocused;
+
+    internal void DiscardInlineBuffer(TextDocument document)
+    {
+        inlineBuffers.Remove(document.Path);
+        if (inlineDocument == document)
+        {
+            // Reload from disk so the discarded text cannot be saved back.
+            inlineDocument = null;
+            inlineNote = null;
+            if (previewPath is { } path && LocalPaths.Comparer.Equals(path, document.Path))
+            {
+                LoadImagePreview(path);
+            }
+            else
+            {
+                UpdateInlineStatus();
+            }
+        }
+    }
+
+    /// <summary>Reload the text page (e.g. after an editor tab opens/closes
+    /// for the shown file, which changes whether the page may edit it).</summary>
+    internal void RefreshTextPreview(string? onlyPath = null)
+    {
+        if (previewPath is { } path && IsTextPreview(path) &&
+            (onlyPath is null || LocalPaths.Comparer.Equals(path, onlyPath)))
+        {
+            LoadImagePreview(path);
+        }
+    }
+
     // Media and text share one preview sequence, in folder list order.
     private static bool IsPreviewable(BrowserEntry entry) =>
         !entry.IsFolder && !entry.IsLink && PreviewFiles.IsPreviewable(entry.Name);
@@ -48,8 +105,98 @@ public sealed partial class BrowserPane
         // card (black sides, details) it cycles files like media.
         PreviewCard.AddHandler(PointerWheelChangedEvent,
             new PointerEventHandler(BrowseMediaWithWheel), handledEventsToo: true);
-        PreviewText.AddHandler(DoubleTappedEvent,
-            new DoubleTappedEventHandler(OpenPreviewTextInEditor), handledEventsToo: true);
+        PreviewText.TextChanged += PreviewTextChanged;
+    }
+
+    private void PreviewTextChanged(object sender, TextChangedEventArgs args)
+    {
+        if (settingInlineText || inlineDocument is not { } document ||
+            !LocalPaths.Comparer.Equals(document.Path, previewPath))
+        {
+            return;
+        }
+        document.Edit(PreviewText.Text);
+        if (document.IsDirty)
+        {
+            inlineBuffers[document.Path] = document;
+        }
+        else
+        {
+            inlineBuffers.Remove(document.Path);
+        }
+        inlineNote = null;
+        UpdateInlineStatus();
+    }
+
+    private void UpdateInlineStatus()
+    {
+        bool dirty = inlineDocument?.IsDirty == true;
+        PreviewSave.Visibility = inlineDocument is not null ? Visibility.Visible : Visibility.Collapsed;
+        PreviewSave.IsEnabled = dirty && !inlineSaving;
+        PreviewStatus.Text = inlineNote ?? (dirty ? "Unsaved changes" : "");
+        if (previewPath is { } path && IsTextPreview(path))
+        {
+            PreviewName.Text = dirty ? $"{Path.GetFileName(path)} \u2022" : Path.GetFileName(path);
+        }
+    }
+
+    private async void SavePreviewClicked(object sender, RoutedEventArgs args) =>
+        await SaveInlinePageAsync();
+
+    internal async Task<bool> SaveInlinePageAsync() =>
+        inlineDocument is { } document && await SaveInlineBufferAsync(document);
+
+    internal async Task<bool> SaveInlineBufferAsync(TextDocument document)
+    {
+        if (!document.IsDirty)
+        {
+            return true;
+        }
+        if (inlineSaving)
+        {
+            return false;
+        }
+        inlineSaving = true;
+        bool shown = inlineDocument == document;
+        if (shown)
+        {
+            PreviewText.IsReadOnly = true;
+            inlineNote = "Saving\u2026";
+            UpdateInlineStatus();
+        }
+        try
+        {
+            await Task.Run(document.SaveAsync);
+            if (!document.IsDirty)
+            {
+                inlineBuffers.Remove(document.Path);
+            }
+            if (shown)
+            {
+                inlineNote = $"Saved {document.Name}";
+            }
+            RefreshAfterFileChange();
+            return true;
+        }
+        catch (Exception error) when (IsFileError(error) || error is InvalidDataException)
+        {
+            // Keep the dirty buffer; never lose text silently.
+            if (shown)
+            {
+                inlineNote = $"Could not save: {error.Message}";
+            }
+            ShowNotice($"Could not save {document.Name}. {error.Message}", actionable: true);
+            return false;
+        }
+        finally
+        {
+            inlineSaving = false;
+            if (shown && inlineDocument == document)
+            {
+                PreviewText.IsReadOnly = inlineReadOnly;
+            }
+            UpdateInlineStatus();
+        }
     }
 
     private void UpdateImagePreview(ColumnNavigation? active)
@@ -82,18 +229,6 @@ public sealed partial class BrowserPane
     private async void OpenPreviewWith(object sender, RoutedEventArgs args)
     {
         if (previewPath is { } path) await LaunchAsync(path, ShowAppPicker);
-    }
-
-    private void OpenPreviewInEditor(object sender, RoutedEventArgs args)
-    {
-        if (previewPath is { } path) OpenDocument?.Invoke(path);
-    }
-
-    private void OpenPreviewTextInEditor(object sender, DoubleTappedRoutedEventArgs args)
-    {
-        if (stopped || previewPath is not { } path || !IsTextPreview(path)) return;
-        args.Handled = true;
-        OpenDocument?.Invoke(path);
     }
 
     private void PreviewContextRequested(UIElement sender, ContextRequestedEventArgs args)
@@ -348,6 +483,10 @@ public sealed partial class BrowserPane
 
     private void HideImagePreview(object sender, RoutedEventArgs args)
     {
+        if (inlineDocument is { IsDirty: true } document)
+        {
+            ShowNotice($"Unsaved changes to {document.Name} are kept. Select the file again to save them.");
+        }
         LoadImagePreview(null);
     }
 
@@ -359,9 +498,17 @@ public sealed partial class BrowserPane
         PreviewImage.Source = null;
         previewDragFile = null;
         StopPreviewMedia();
+        // Detach the shown document first so clearing the page cannot edit
+        // the previous file's buffer; a dirty buffer stays in inlineBuffers.
+        inlineDocument = null;
+        inlineReadOnly = false;
+        inlineNote = null;
         PreviewTextFrame.Visibility = Visibility.Collapsed;
-        PreviewText.Text = "";
-        PreviewOpenEditor.Visibility = Visibility.Collapsed;
+        settingInlineText = true;
+        try { PreviewText.Text = ""; }
+        finally { settingInlineText = false; }
+        PreviewSave.Visibility = Visibility.Collapsed;
+        PreviewStatus.Text = "";
         PreviewSize.Text = "";
         if (path is null)
         {
@@ -374,7 +521,7 @@ public sealed partial class BrowserPane
         PreviewName.Text = name;
         ToolTipService.SetToolTip(PreviewName, name);
         AutomationProperties.SetName(PreviewImage, $"Image preview for {name}");
-        AutomationProperties.SetName(PreviewText, $"Text preview for {name}");
+        AutomationProperties.SetName(PreviewText, $"Edit {name}");
         PreviewState.Text = "Loading preview…";
         PreviewCard.Visibility = Visibility.Visible;
         using var work = new CancellationTokenSource();
@@ -402,16 +549,7 @@ public sealed partial class BrowserPane
             }
             if (IsTextPreview(path))
             {
-                (string text, bool truncated) = await Task.Run(() => ReadTextPreview(path), work.Token);
-                work.Token.ThrowIfCancellationRequested();
-                PreviewText.Text = text;
-                PreviewTextFrame.Visibility = Visibility.Visible;
-                PreviewOpenEditor.Visibility = Visibility.Visible;
-                PreviewState.Text = "";
-                string format = extension.TrimStart('.').ToUpperInvariant();
-                PreviewSize.Text = truncated
-                    ? $"{format} · {size} · first {MediaDisplay.FileSize(TextPreview.MaximumBytes)} shown"
-                    : $"{format} · {size}";
+                await LoadTextPreviewAsync(path, size, extension, work.Token);
                 return;
             }
 
@@ -474,10 +612,6 @@ public sealed partial class BrowserPane
             if (!work.IsCancellationRequested)
             {
                 PreviewState.Text = "Preview unavailable";
-                if (IsTextPreview(path))
-                {
-                    PreviewOpenEditor.Visibility = Visibility.Visible;
-                }
             }
         }
         finally
@@ -488,6 +622,98 @@ public sealed partial class BrowserPane
             }
         }
     }
+
+    private async Task LoadTextPreviewAsync(string path, string size, string extension,
+        CancellationToken token)
+    {
+        string format = extension.Length > 1
+            ? extension.TrimStart('.').ToUpperInvariant() : "Text";
+        PreviewSize.Text = $"{format} · {size}";
+        bool openInTab = IsOpenInEditorTab?.Invoke(path) == true;
+
+        if (inlineBuffers.TryGetValue(path, out TextDocument? dirty) && dirty.IsDirty)
+        {
+            // Unsaved inline edits win over whatever is on disk. If the file
+            // also got opened in an editor tab, the page goes read-only so
+            // the two buffers cannot diverge; Save still writes this buffer.
+            inlineDocument = dirty;
+            inlineNote = openInTab
+                ? "Open in editor tab — page is read-only; unsaved inline edits are kept."
+                : inlineSaving ? "Saving…" : null;
+            SetPreviewText(ToInlineText(dirty.Text), readOnly: openInTab || inlineSaving, path);
+            return;
+        }
+        inlineBuffers.Remove(path);
+
+        if (openInTab)
+        {
+            inlineNote = "Open in editor tab — edit there.";
+            await ShowReadOnlyTextAsync(path, size, format, token);
+            return;
+        }
+
+        try
+        {
+            TextDocument document = await Task.Run(() => TextDocument.OpenAsync(path), token);
+            token.ThrowIfCancellationRequested();
+            inlineDocument = document;
+            inlineNote = null;
+            SetPreviewText(ToInlineText(document.Text), readOnly: false, path);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception error) when (IsFileError(error) || error is InvalidDataException)
+        {
+            // Binary, over 1 MiB, mixed line endings, unreadable: show the
+            // truncated read-only preview instead of editing.
+            inlineNote = $"Read-only here: {error.Message}";
+            await ShowReadOnlyTextAsync(path, size, format, token);
+        }
+    }
+
+    private async Task ShowReadOnlyTextAsync(string path, string size, string format,
+        CancellationToken token)
+    {
+        try
+        {
+            (string text, bool truncated) = await Task.Run(() => ReadTextPreview(path), token);
+            token.ThrowIfCancellationRequested();
+            if (truncated)
+            {
+                PreviewSize.Text =
+                    $"{format} · {size} · first {MediaDisplay.FileSize(TextPreview.MaximumBytes)} shown";
+            }
+            SetPreviewText(text, readOnly: true, path);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception error) when (IsFileError(error) || error is InvalidDataException)
+        {
+            PreviewState.Text = "Preview unavailable";
+            PreviewStatus.Text = inlineNote ?? "";
+        }
+    }
+
+    private void SetPreviewText(string text, bool readOnly, string path)
+    {
+        inlineReadOnly = readOnly;
+        PreviewText.IsReadOnly = readOnly;
+        settingInlineText = true;
+        try { PreviewText.Text = text; }
+        finally { settingInlineText = false; }
+        PreviewTextFrame.Visibility = Visibility.Visible;
+        PreviewState.Text = "";
+        AutomationProperties.SetName(PreviewText,
+            readOnly ? $"Read-only preview of {Path.GetFileName(path)}" : $"Edit {Path.GetFileName(path)}");
+        UpdateInlineStatus();
+    }
+
+    private static string ToInlineText(string text) =>
+        text.Replace("\n", "\r\n", StringComparison.Ordinal);
 
     private static (string Text, bool Truncated) ReadTextPreview(string path)
     {

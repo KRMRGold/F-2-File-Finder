@@ -259,7 +259,7 @@ public sealed partial class BrowserPane
         string[] sources = entries.Select(entry => entry.Path).ToArray();
         if (IsEditorBusy?.Invoke() == true || HasOpenDocuments?.Invoke(sources) == true)
         {
-            ShowNotice("Close the affected editor tabs before deleting.", actionable: true);
+            ShowNotice("Save or discard unsaved edits in the affected files before deleting.", actionable: true);
             return;
         }
 

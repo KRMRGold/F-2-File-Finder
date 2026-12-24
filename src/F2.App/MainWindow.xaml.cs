@@ -46,13 +46,17 @@ public sealed partial class MainWindow : Window
                 Browser.RefreshClipboard();            }
         };
         Browser.HasOpenDocuments = sources => workspace.Buffers.Any(buffer =>
-            sources.Any(source => LocalPaths.Chain(source, buffer.Path).Count > 0));
+            sources.Any(source => LocalPaths.Chain(source, buffer.Path).Count > 0)) ||
+            Browser.HasDirtyInlineBufferIn(sources);
+        Browser.IsOpenInEditorTab = path => workspace.Buffers.Any(buffer =>
+            LocalPaths.Comparer.Equals(buffer.Path, path));
         Browser.OpenDocument += OpenDocument;
         Browser.OpenConflictDocument += OpenConflictDocument;
         Browser.GitStatusChanged += UpdateConflictPanel;
         Browser.GitPreviewChanged += UpdateGitPreview;
         Browser.IsEditorBusy = () => busy;
-        Browser.HasUnsavedDocuments = () => workspace.Buffers.Any(buffer => buffer.IsDirty);
+        Browser.HasUnsavedDocuments = () => workspace.Buffers.Any(buffer => buffer.IsDirty) ||
+            Browser.HasDirtyInlineBuffers;
         Browser.ItemMoved += (source, destination) =>
         {
             workspace.ApplyMove(source, destination);
@@ -64,7 +68,16 @@ public sealed partial class MainWindow : Window
         save.Invoked += async (_, args) =>
         {
             args.Handled = true;
-            await SaveActiveAsync();
+            // Ctrl+S saves the inline page when it has focus, otherwise the
+            // active editor tab as before.
+            if (Browser.InlinePageFocused)
+            {
+                await Browser.SaveInlinePageAsync();
+            }
+            else
+            {
+                await SaveActiveAsync();
+            }
         };
         Root.KeyboardAccelerators.Add(save);
 
@@ -85,6 +98,16 @@ public sealed partial class MainWindow : Window
     {
         if (busy || Browser.IsTransferring)
         {
+            return;
+        }
+
+        if (Browser.HasDirtyInlineBuffer(path))
+        {
+            // One buffer per file: opening a tab now would create a second,
+            // diverging copy of the unsaved inline edits.
+            Browser.ShowNotice(
+                $"Save the unsaved inline edits to {System.IO.Path.GetFileName(path)} before opening it in an editor tab.",
+                actionable: true);
             return;
         }
 
@@ -127,6 +150,7 @@ public sealed partial class MainWindow : Window
             editorMessage = null;
             Tabs.SelectedItem = view.Tab;
             SetEditorOpen(true);
+            Browser.RefreshTextPreview();
             view.Editor.Focus(FocusState.Programmatic);
             if (resolve)
             {
@@ -234,6 +258,7 @@ public sealed partial class MainWindow : Window
             await Task.Run(document.SaveAsync);
             editorMessage = $"Saved {document.Name}";
             Browser.RefreshAfterFileChange();
+            Browser.RefreshTextPreview(document.Path);
             UpdateTab(view);
             return true;
         }
@@ -285,6 +310,7 @@ public sealed partial class MainWindow : Window
                     SetEditorOpen(false);
                 }
                 editorMessage = null;
+                Browser.RefreshTextPreview();
             }
         }
         finally
@@ -303,7 +329,7 @@ public sealed partial class MainWindow : Window
         }
 
         if (canClose || (!busy && !workspace.Buffers.Any(buffer => buffer.IsDirty) &&
-                         !Browser.HasRunningTerminalSessions))
+                         !Browser.HasDirtyInlineBuffers && !Browser.HasRunningTerminalSessions))
         {
             return;
         }
@@ -327,6 +353,14 @@ public sealed partial class MainWindow : Window
                     {
                         return;
                     }
+                }
+            }
+
+            foreach (TextDocument document in Browser.DirtyInlineBuffers)
+            {
+                if (!await ConfirmCloseInlineAsync(document))
+                {
+                    return;
                 }
             }
 
@@ -384,6 +418,37 @@ public sealed partial class MainWindow : Window
             ContentDialogResult.Secondary => true,
             _ => false,
         };
+    }
+
+    private async Task<bool> ConfirmCloseInlineAsync(TextDocument document)
+    {
+        if (!document.IsDirty)
+        {
+            return true;
+        }
+
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Root.XamlRoot,
+            Title = $"Save changes to {document.Name}?",
+            Content = document.Path,
+            PrimaryButtonText = "Save",
+            SecondaryButtonText = "Discard",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close,
+        };
+        return await dialog.ShowAsync() switch
+        {
+            ContentDialogResult.Primary => await Browser.SaveInlineBufferAsync(document),
+            ContentDialogResult.Secondary => DiscardInline(document),
+            _ => false,
+        };
+
+        bool DiscardInline(TextDocument buffer)
+        {
+            Browser.DiscardInlineBuffer(buffer);
+            return true;
+        }
     }
 
     private static void UpdateTab(BufferView view)
