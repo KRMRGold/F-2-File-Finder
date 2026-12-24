@@ -8,7 +8,7 @@
 >
 > **Development workflow:** Development State Machine Workflow, initially adopted at **v1.9.2**
 >
-> **Implementation status:** WinUI prototype candidate 0.32.0. See the [development record](DEVELOPMENT.md) for build and verification results.
+> **Implementation status:** WinUI prototype candidate 0.32.1. See the [development record](DEVELOPMENT.md) for build and verification results.
 
 
 ## 1. Purpose

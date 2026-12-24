@@ -276,10 +276,17 @@ public sealed class TerminalLog
 
         if (excess < completed.Length)
         {
+            // Prefer cutting at a line boundary, but only nearby: a single
+            // huge line must keep its tail, not drop the whole scrollback.
             int cut = excess;
-            while (cut < completed.Length && completed[cut - 1] != '\n')
+            while (cut < completed.Length && completed[cut - 1] != '\n' &&
+                   cut - excess < 4096)
             {
                 cut++;
+            }
+            if (cut < completed.Length && completed[cut - 1] != '\n')
+            {
+                cut = excess;
             }
             completed.Remove(0, cut);
             excess = completed.Length + currentLine.Length - MaximumCharacters;
