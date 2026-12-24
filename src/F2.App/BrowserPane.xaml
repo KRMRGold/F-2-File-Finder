@@ -147,14 +147,15 @@
             <ToggleButton x:Name="GitToggle" Grid.Column="9" Height="27" MinHeight="0" Padding="8,1"
                           Content="Git" FontSize="12" Click="ToggleGit"
                           ToolTipService.ToolTip="Git changes and commits" AutomationProperties.Name="Git changes and commits" />
-            <ToggleButton x:Name="TerminalToggle" Grid.Column="10" Height="27" MinHeight="0" Padding="8,1"
-                          FontSize="12" Click="ToggleTerminal"
+            <ToggleButton x:Name="TerminalToggle" Grid.Column="10" Width="27" Height="27"
+                          MinWidth="0" MinHeight="0" Padding="0" Click="ToggleTerminal"
                           ToolTipService.ToolTip="Terminal" AutomationProperties.Name="Terminal">
-                <StackPanel Orientation="Horizontal" Spacing="5">
-                    <TextBlock Text="Terminal" VerticalAlignment="Center" />
-                    <Ellipse x:Name="TerminalRunningDot" Width="7" Height="7" VerticalAlignment="Center"
-                             Fill="{ThemeResource AccentTextFillColorPrimaryBrush}" Opacity="0" />
-                </StackPanel>
+                <Grid>
+                    <FontIcon Glyph="&#xE756;" FontSize="14" />
+                    <Ellipse x:Name="TerminalRunningDot" Width="6" Height="6" Opacity="0"
+                             HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,1,1,0"
+                             Fill="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                </Grid>
             </ToggleButton>
             <StackPanel Grid.Column="11" Orientation="Horizontal" Spacing="4">
                 <Button x:Name="RecycleBinButton" Style="{StaticResource ToolbarIcon}" Click="OpenRecycleColumn"
@@ -268,16 +269,27 @@
                         <Grid x:Name="MediaDragSurface" Background="Transparent" Visibility="{Binding Visibility, ElementName=PreviewMedia}"
                               DoubleTapped="OpenPreviewDefault"
                               ToolTipService.ToolTip="Double-click to open. Drag to copy the original file." />
-                        <TextBox x:Name="PreviewText" Visibility="Collapsed" IsReadOnly="True" AcceptsReturn="True"
-                                 TextWrapping="Wrap" FontFamily="Cascadia Mono, Consolas" FontSize="12"
-                                 Background="Transparent" BorderThickness="0" Padding="8,6"
-                                 VerticalAlignment="Stretch" VerticalContentAlignment="Top"
-                                 PlaceholderText="Empty file"
-                                 ScrollViewer.HorizontalScrollMode="Disabled"
-                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                 ScrollViewer.VerticalScrollBarVisibility="Auto"
-                                 ToolTipService.ToolTip="Double-click to open in the editor. Scroll to browse files in this folder."
-                                 AutomationProperties.Name="Text preview" />
+                        <!-- Text page centered in the black media frame, styled
+                             exactly like the editor (same font, size, surface,
+                             wrap) so viewer and editor are not different
+                             things. Wheel on the text scrolls the text; wheel
+                             on the black sides cycles files like media. -->
+                        <Grid x:Name="PreviewTextFrame" Visibility="Collapsed" Background="Transparent">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="2.2*" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="PreviewText" Grid.Column="1" IsReadOnly="True" AcceptsReturn="True"
+                                     TextWrapping="Wrap" FontFamily="Cascadia Mono, Consolas" FontSize="14"
+                                     VerticalAlignment="Stretch" VerticalContentAlignment="Top"
+                                     PlaceholderText="Empty file"
+                                     ScrollViewer.HorizontalScrollMode="Disabled"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                     ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                     ToolTipService.ToolTip="Scroll to read. Scroll on the sides to browse files. Double-click to open in the editor."
+                                     AutomationProperties.Name="Text preview" />
+                        </Grid>
                         <TextBlock x:Name="PreviewState" IsHitTestVisible="False" HorizontalAlignment="Center" VerticalAlignment="Center"
                                    TextWrapping="Wrap" Margin="8" FontSize="12" />
                     </Grid>

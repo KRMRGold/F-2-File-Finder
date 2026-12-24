@@ -6,7 +6,6 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml.Input;
-using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Graphics.Imaging;
 using Windows.Media.Core;
@@ -33,8 +32,6 @@ public sealed partial class BrowserPane
     private CancellationTokenSource? previewWork;
     private string? previewPath;
     private int previewWheelDelta;
-    private ScrollViewer? previewTextScroll;
-    private double previewTextOffset;
 
     // Media and text share one preview sequence, in folder list order.
     private static bool IsPreviewable(BrowserEntry entry) =>
@@ -45,37 +42,14 @@ public sealed partial class BrowserPane
 
     internal void InitPreview()
     {
-        // handledEventsToo: the read-only text box scrolls itself on wheel and
-        // marks the event handled, but wheel over the card must still cycle
-        // files exactly as it does over images.
+        // handledEventsToo so the card sees wheel events even when a child
+        // (volume slider, text box) marked them handled; BrowseMediaWithWheel
+        // decides: over the text it scrolls the text, anywhere else on the
+        // card (black sides, details) it cycles files like media.
         PreviewCard.AddHandler(PointerWheelChangedEvent,
             new PointerEventHandler(BrowseMediaWithWheel), handledEventsToo: true);
         PreviewText.AddHandler(DoubleTappedEvent,
             new DoubleTappedEventHandler(OpenPreviewTextInEditor), handledEventsToo: true);
-        // Remember where the text was scrolled to before a wheel gesture, so
-        // the text box's own wheel scrolling can be undone after cycling.
-        PreviewText.PointerMoved += (_, _) => CapturePreviewTextOffset();
-        PreviewText.KeyUp += (_, _) => CapturePreviewTextOffset();
-    }
-
-    private void CapturePreviewTextOffset()
-    {
-        previewTextScroll ??= FindDescendant<ScrollViewer>(PreviewText);
-        if (previewTextScroll is not null)
-        {
-            previewTextOffset = previewTextScroll.VerticalOffset;
-        }
-    }
-
-    private static T? FindDescendant<T>(DependencyObject root) where T : DependencyObject
-    {
-        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
-        {
-            DependencyObject child = VisualTreeHelper.GetChild(root, i);
-            if (child is T match) return match;
-            if (FindDescendant<T>(child) is { } nested) return nested;
-        }
-        return null;
     }
 
     private void UpdateImagePreview(ColumnNavigation? active)
@@ -145,26 +119,15 @@ public sealed partial class BrowserPane
 
     private void BrowseMediaWithWheel(object sender, PointerRoutedEventArgs args)
     {
-        bool overText = IsWithin(args.OriginalSource, PreviewText);
-        if (args.Handled && !overText)
+        // Wheel over the text page scrolls the text itself, exactly like
+        // the editor. Wheel anywhere else on the card (the black sides of
+        // the frame, the details) cycles files, unless another control
+        // (the volume slider) already used it.
+        if (args.Handled || IsWithin(args.OriginalSource, PreviewText))
         {
             return;
         }
-        string? pathBefore = previewPath;
-        double offsetBefore = previewTextOffset;
         BrowseMediaWithWheelCore(args);
-        if (overText)
-        {
-            // The text box already scrolled itself; the wheel means "next
-            // file", so put the text back (top for a new file).
-            double offset = StringComparer.Ordinal.Equals(pathBefore, previewPath) ? offsetBefore : 0;
-            previewTextOffset = offset;
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                previewTextScroll ??= FindDescendant<ScrollViewer>(PreviewText);
-                previewTextScroll?.ChangeView(null, offset, null, disableAnimation: true);
-            });
-        }
     }
 
     private void BrowseMediaWithWheelCore(PointerRoutedEventArgs args)
@@ -396,7 +359,7 @@ public sealed partial class BrowserPane
         PreviewImage.Source = null;
         previewDragFile = null;
         StopPreviewMedia();
-        PreviewText.Visibility = Visibility.Collapsed;
+        PreviewTextFrame.Visibility = Visibility.Collapsed;
         PreviewText.Text = "";
         PreviewOpenEditor.Visibility = Visibility.Collapsed;
         PreviewSize.Text = "";
@@ -442,8 +405,7 @@ public sealed partial class BrowserPane
                 (string text, bool truncated) = await Task.Run(() => ReadTextPreview(path), work.Token);
                 work.Token.ThrowIfCancellationRequested();
                 PreviewText.Text = text;
-                previewTextOffset = 0;
-                PreviewText.Visibility = Visibility.Visible;
+                PreviewTextFrame.Visibility = Visibility.Visible;
                 PreviewOpenEditor.Visibility = Visibility.Visible;
                 PreviewState.Text = "";
                 string format = extension.TrimStart('.').ToUpperInvariant();
