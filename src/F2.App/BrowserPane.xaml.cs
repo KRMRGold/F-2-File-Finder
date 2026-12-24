@@ -153,6 +153,7 @@ public sealed partial class BrowserPane : UserControl
         StopFolderWatching();
         previewWork?.Cancel();
         StopPreviewMedia();
+        CloseTerminalWindowForShutdown();
         StopTerminalSessions();
         gitRead?.Cancel();
         overviewRead?.Cancel();

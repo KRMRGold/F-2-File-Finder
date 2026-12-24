@@ -832,6 +832,46 @@ try
         await ExpectAsync<InvalidDataException>(() => TextDocument.OpenAsync(note), $"Opening rejects {label}");
         Check(Enumerable.SequenceEqual(bytes, await File.ReadAllBytesAsync(note)), $"Files with {label} retain their content");
     }
+    // Workspaces: JSON round-trip, upsert/delete, missing-folder resolve.
+    var savedWorkspaces = new[]
+    {
+        new Workspace("SoundThing",
+            [new WorkspaceColumn(root, FolderSort.NameAscending),
+             new WorkspaceColumn(leaf, FolderSort.Oldest)], ActiveIndex: 1),
+        new Workspace("F-2", [new WorkspaceColumn(sibling, FolderSort.Newest)], ActiveIndex: 0),
+    };
+    var roundTripped = Workspaces.Deserialize(Workspaces.Serialize(savedWorkspaces));
+    Check(roundTripped.Count == 2 && roundTripped[0].Name == "SoundThing" &&
+          roundTripped[0].ActiveIndex == 1 &&
+          roundTripped[0].Columns.SequenceEqual(savedWorkspaces[0].Columns),
+        "Workspaces round-trip through JSON with columns, sorts, and active index");
+    Check(Workspaces.Deserialize("not json").Count == 0 &&
+          Workspaces.Deserialize(null).Count == 0 &&
+          Workspaces.Deserialize("{\"nope\":1}").Count == 0 &&
+          Workspaces.Deserialize("[{\"Name\":\"x\"}]").Count == 0,
+        "Corrupt workspace JSON yields no workspaces instead of throwing");
+    var updated = Workspaces.Upsert(roundTripped,
+        new Workspace("soundthing", [new WorkspaceColumn(branch, FolderSort.Largest)], ActiveIndex: 0));
+    Check(updated.Count == 2 && updated[^1].Columns[0].Path == branch,
+        "Saving a workspace under an existing name updates it");
+    Check(Workspaces.Remove(updated, "F-2").Count == 1 &&
+          Workspaces.Remove(updated, "missing").Count == 2,
+        "Deleting a workspace removes only that name");
+    var (survivors, survivorActive) = Workspaces.Resolve(savedWorkspaces[0],
+        path => !LocalPaths.Comparer.Equals(path, leaf));
+    Check(survivors.Count == 1 && survivors[0].Path == root && survivorActive == 0,
+        "Resolving a workspace skips missing folders and clamps the active index");
+    var (noneLeft, _) = Workspaces.Resolve(savedWorkspaces[0], _ => false);
+    Check(noneLeft.Count == 0, "A workspace whose folders are all gone resolves empty");
+    Check(Workspaces.Matches(savedWorkspaces[0], savedWorkspaces[0].Columns, 1) &&
+          !Workspaces.Matches(savedWorkspaces[0], savedWorkspaces[0].Columns, 0),
+        "Workspace match needs the same columns, sorts, and active index");
+    var replaced = new NavigationState();
+    replaced.OpenColumn(root);
+    replaced.Replace([(sibling, FolderSort.Type), (leaf, FolderSort.Oldest)], activeIndex: 5);
+    Check(replaced.Columns.Count == 2 && replaced.Active?.Path == leaf &&
+          replaced.Columns[0].Sort == FolderSort.Type,
+        "Replacing columns applies the layout and clamps the active index");
 }
 finally
 {

@@ -79,6 +79,7 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
@@ -136,18 +137,22 @@
                     ToolTipService.ToolTip="Open folder in new column" AutomationProperties.Name="Open folder in new column">
                 <FontIcon Glyph="&#xE90D;" FontSize="14" />
             </Button>
-            <Button x:Name="PinnedFoldersButton" Grid.Column="7" Style="{StaticResource ToolbarIcon}" Click="ShowPinnedFolders"
+            <Button x:Name="WorkspacesButton" Grid.Column="7" Style="{StaticResource ToolbarIcon}" Click="ShowWorkspaces"
+                    ToolTipService.ToolTip="Workspaces" AutomationProperties.Name="Workspaces">
+                <FontIcon Glyph="&#xE8B7;" FontSize="14" />
+            </Button>
+            <Button x:Name="PinnedFoldersButton" Grid.Column="8" Style="{StaticResource ToolbarIcon}" Click="ShowPinnedFolders"
                     ToolTipService.ToolTip="Pinned folders" AutomationProperties.Name="Pinned folders">
                 <FontIcon Glyph="&#xE718;" FontSize="14" />
             </Button>
-            <Button x:Name="SearchButton" Grid.Column="8" Style="{StaticResource ToolbarIcon}" Click="OpenSearch"
+            <Button x:Name="SearchButton" Grid.Column="9" Style="{StaticResource ToolbarIcon}" Click="OpenSearch"
                     ToolTipService.ToolTip="Search active folder (Ctrl+F)" AutomationProperties.Name="Search active folder" IsEnabled="False">
                 <FontIcon Glyph="&#xE721;" FontSize="14" />
             </Button>
-            <ToggleButton x:Name="GitToggle" Grid.Column="9" Height="27" MinHeight="0" Padding="8,1"
+            <ToggleButton x:Name="GitToggle" Grid.Column="10" Height="27" MinHeight="0" Padding="8,1"
                           Content="Git" FontSize="12" Click="ToggleGit"
                           ToolTipService.ToolTip="Git changes and commits" AutomationProperties.Name="Git changes and commits" />
-            <ToggleButton x:Name="TerminalToggle" Grid.Column="10" Width="27" Height="27"
+            <ToggleButton x:Name="TerminalToggle" Grid.Column="11" Width="27" Height="27"
                           MinWidth="0" MinHeight="0" Padding="0" Click="ToggleTerminal"
                           ToolTipService.ToolTip="Terminal" AutomationProperties.Name="Terminal">
                 <Grid>
@@ -157,7 +162,7 @@
                              Fill="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                 </Grid>
             </ToggleButton>
-            <StackPanel Grid.Column="11" Orientation="Horizontal" Spacing="4">
+            <StackPanel Grid.Column="12" Orientation="Horizontal" Spacing="4">
                 <Button x:Name="RecycleBinButton" Style="{StaticResource ToolbarIcon}" Click="OpenRecycleColumn"
                         ToolTipService.ToolTip="Open Recycle Bin" AutomationProperties.Name="Open Recycle Bin">
                     <FontIcon FontFamily="Segoe UI Symbol" Glyph="&#x267B;" FontSize="16" />
@@ -557,6 +562,7 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <ScrollViewer HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto"
                                   VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
@@ -584,7 +590,11 @@
                     <Button x:Name="TerminalGoToFolder" Grid.Column="1" Content="Active folder" Click="TerminalCdToActiveFolder"
                             Height="27" MinHeight="0" Padding="7,0" FontSize="12"
                             ToolTipService.ToolTip="Change this session to the active column folder" />
-                    <Button Grid.Column="2" Style="{StaticResource ToolbarIcon}" Click="CloseTerminalPanel"
+                    <Button x:Name="TerminalPopOut" Grid.Column="2" Style="{StaticResource ToolbarIcon}" Click="ToggleTerminalPopOut"
+                            ToolTipService.ToolTip="Pop out terminal" AutomationProperties.Name="Pop out terminal">
+                        <FontIcon x:Name="TerminalPopOutIcon" Glyph="&#xE8A7;" FontSize="12" />
+                    </Button>
+                    <Button Grid.Column="3" Style="{StaticResource ToolbarIcon}" Click="CloseTerminalPanel"
                             ToolTipService.ToolTip="Hide terminal (sessions keep running)" AutomationProperties.Name="Hide terminal">
                         <FontIcon Glyph="&#xE711;" FontSize="12" />
                     </Button>
@@ -634,8 +644,8 @@
         <Thumb Grid.Row="3" Style="{StaticResource PanelResizeGapStyle}"
                Visibility="{Binding Visibility, ElementName=GitPanel}"
                DragDelta="ResizeGitPanel" AutomationProperties.Name="Resize Git panel" />
-        <Thumb Grid.Row="4" Style="{StaticResource PanelResizeGapStyle}"
-               Visibility="{Binding Visibility, ElementName=TerminalPanel}"
+        <Thumb x:Name="TerminalResizeThumb" Grid.Row="4" Style="{StaticResource PanelResizeGapStyle}"
+               Visibility="Collapsed"
                DragDelta="ResizeTerminalPanel" AutomationProperties.Name="Resize terminal panel" />
 
         <Grid x:Name="StatusRow" Grid.Row="5" Visibility="Collapsed" Margin="0,4,0,0">

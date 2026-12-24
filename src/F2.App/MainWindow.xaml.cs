@@ -201,7 +201,21 @@ public sealed partial class MainWindow : Window
         ScrollViewer.SetVerticalScrollBarVisibility(editor, ScrollBarVisibility.Auto);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(editor, $"Edit {document.Name}");
         var header = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis };
-        var tab = new TabViewItem { Header = header, Content = editor };
+        // Middle-click on the tab header closes the tab through the same
+        // flow as the x (dirty prompt included). The handler sits on the
+        // header element only, so middle-clicking in the editor text
+        // itself never closes anything.
+        var headerHost = new Grid { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
+        headerHost.Children.Add(header);
+        var tab = new TabViewItem { Header = headerHost, Content = editor };
+        headerHost.AddHandler(PointerPressedEvent, new PointerEventHandler(async (_, args) =>
+        {
+            if (args.GetCurrentPoint(headerHost).Properties.IsMiddleButtonPressed)
+            {
+                args.Handled = true;
+                await CloseEditorTabAsync(tab);
+            }
+        }), handledEventsToo: true);
         var view = new BufferView(document, tab, editor, header);
         views.Add(tab, view);
         UpdateTab(view);
@@ -331,6 +345,7 @@ public sealed partial class MainWindow : Window
         if (canClose || (!busy && !workspace.Buffers.Any(buffer => buffer.IsDirty) &&
                          !Browser.HasDirtyInlineBuffers && !Browser.HasRunningTerminalSessions))
         {
+            Browser.CloseTerminalWindowForShutdown();
             return;
         }
 
@@ -383,6 +398,7 @@ public sealed partial class MainWindow : Window
             }
 
             canClose = true;
+            Browser.CloseTerminalWindowForShutdown();
             Close();
         }
         finally

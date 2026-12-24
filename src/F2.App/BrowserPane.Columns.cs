@@ -124,6 +124,17 @@ public sealed partial class BrowserPane
         heading.AddHandler(PointerPressedEvent, new PointerEventHandler((_, args) => PrepareColumnDrag(column, args)),
             handledEventsToo: true);
         close.Click += (_, _) => CloseColumn(column);
+        // Middle-click anywhere on the header closes the column, same path
+        // and guards as the close button. The file list is not part of the
+        // header, so middle-click there never closes.
+        header.AddHandler(PointerPressedEvent, new PointerEventHandler((_, args) =>
+        {
+            if (args.GetCurrentPoint(header).Properties.IsMiddleButtonPressed)
+            {
+                args.Handled = true;
+                CloseColumn(column);
+            }
+        }), handledEventsToo: true);
         WireList(column);
         card.ContextRequested += (_, args) => ShowFileMenu(column, args);
         return column;

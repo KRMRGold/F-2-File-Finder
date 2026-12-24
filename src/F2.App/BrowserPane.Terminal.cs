@@ -32,6 +32,14 @@ public sealed partial class BrowserPane
     private int terminalTickCount;
     private TerminalShellKind preferredTerminalShell = TerminalShellKind.GitBash;
     private DispatcherQueueTimer? terminalTimer;
+    // Pop-out: the same TerminalPanel element is reparented into its own
+    // Window, so sessions, log, and input keep working untouched.
+    private Window? terminalWindow;
+    private double dockedTerminalHeight = 248;
+    private bool terminalDockHiddenOnClose;
+    private bool terminalWindowForShutdown;
+
+    private bool TerminalPoppedOut => terminalWindow is not null;
 
     internal bool HasRunningTerminalSessions =>
         terminalSessions.Any(session => session.Running || session.HasChildren);
@@ -82,19 +90,143 @@ public sealed partial class BrowserPane
             Environment.SystemDirectory)
         .FirstOrDefault(File.Exists);
 
-    private void ToggleTerminal(object sender, RoutedEventArgs args) =>
+    private void ToggleTerminal(object sender, RoutedEventArgs args)
+    {
+        if (TerminalPoppedOut)
+        {
+            // The panel lives in its own window; the toggle just brings it
+            // forward and stays checked while it is out.
+            TerminalToggle.IsChecked = true;
+            terminalWindow!.Activate();
+            TerminalInput.Focus(FocusState.Programmatic);
+            return;
+        }
         SetTerminalPanelVisible(TerminalToggle.IsChecked == true);
+    }
 
     private void CloseTerminalPanel(object sender, RoutedEventArgs args)
     {
+        if (TerminalPoppedOut)
+        {
+            // x while popped out docks the panel back, hidden.
+            terminalDockHiddenOnClose = true;
+            terminalWindow!.Close();
+            return;
+        }
         TerminalToggle.IsChecked = false;
         SetTerminalPanelVisible(false);
         TerminalToggle.Focus(FocusState.Programmatic);
     }
 
+    private void ToggleTerminalPopOut(object sender, RoutedEventArgs args)
+    {
+        if (TerminalPoppedOut)
+        {
+            terminalWindow!.Close(); // Closed handler docks it back, visible.
+        }
+        else
+        {
+            PopOutTerminal();
+        }
+    }
+
+    private void PopOutTerminal()
+    {
+        if (TerminalPoppedOut || stopped)
+        {
+            return;
+        }
+        if (terminalSessions.Count == 0)
+        {
+            CreateTerminalSession();
+        }
+        dockedTerminalHeight = TerminalPanel.Height;
+        BrowserLayout.Children.Remove(TerminalPanel);
+        TerminalPanel.Margin = new Thickness(0);
+        TerminalPanel.Height = double.NaN;
+        TerminalPanel.Visibility = Visibility.Visible;
+        TerminalResizeThumb.Visibility = Visibility.Collapsed;
+        var host = new Grid { Padding = new Thickness(8) };
+        host.Children.Add(TerminalPanel);
+        var window = new Window { Title = "Terminal \u2014 F-2", Content = host };
+        window.AppWindow.Resize(new Windows.Graphics.SizeInt32(900, 420));
+        try
+        {
+            window.AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "F-2.ico"));
+        }
+        catch (Exception error) when (IsFileError(error))
+        {
+            // The default icon is fine.
+        }
+        terminalWindow = window;
+        window.Closed += (_, _) => DockTerminal(window);
+        TerminalToggle.IsChecked = true;
+        UpdateTerminalControls();
+        window.Activate();
+        TerminalInput.Focus(FocusState.Programmatic);
+    }
+
+    private void DockTerminal(Window window)
+    {
+        if (terminalWindow != window)
+        {
+            return;
+        }
+        terminalWindow = null;
+        if (window.Content is Grid host)
+        {
+            host.Children.Remove(TerminalPanel);
+            window.Content = null;
+        }
+        if (terminalWindowForShutdown || stopped)
+        {
+            return;
+        }
+        bool hidden = terminalDockHiddenOnClose;
+        terminalDockHiddenOnClose = false;
+        TerminalPanel.Margin = new Thickness(0, 4, 0, 0);
+        TerminalPanel.Height = dockedTerminalHeight;
+        Grid.SetRow(TerminalPanel, 4);
+        BrowserLayout.Children.Add(TerminalPanel);
+        TerminalToggle.IsChecked = !hidden;
+        SetTerminalPanelVisible(!hidden);
+        if (hidden)
+        {
+            TerminalToggle.Focus(FocusState.Programmatic);
+        }
+        UpdateTerminalControls();
+    }
+
+    /// <summary>Main window is closing for real: take the pop-out with it.</summary>
+    internal void CloseTerminalWindowForShutdown()
+    {
+        if (terminalWindow is { } window)
+        {
+            terminalWindowForShutdown = true;
+            window.Close();
+        }
+    }
+
+    private void ShowTerminalNotice(string message)
+    {
+        // Notices render in the main window's status row, which is not
+        // visible from the pop-out; use the panel's own status line there.
+        if (TerminalPoppedOut)
+        {
+            TerminalStatus.Text = message;
+            ToolTipService.SetToolTip(TerminalStatus, message);
+        }
+        else
+        {
+            ShowNotice(message);
+        }
+    }
+
     private void SetTerminalPanelVisible(bool visible)
     {
         TerminalPanel.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+        TerminalResizeThumb.Visibility = visible && !TerminalPoppedOut
+            ? Visibility.Visible : Visibility.Collapsed;
         if (!visible) return;
         if (terminalSessions.Count == 0)
         {
@@ -209,6 +341,14 @@ public sealed partial class BrowserPane
             };
             AutomationProperties.SetName(tab, $"Terminal session {session.Number}");
             tab.Click += (_, _) => ActivateTerminalSession(session);
+            tab.AddHandler(PointerPressedEvent, new PointerEventHandler(async (_, args) =>
+            {
+                if (args.GetCurrentPoint(tab).Properties.IsMiddleButtonPressed)
+                {
+                    args.Handled = true;
+                    await CloseTerminalSessionAsync(session);
+                }
+            }), handledEventsToo: true);
             var close = new Button
             {
                 Style = (Style)Resources["ToolbarIcon"], Tag = session,
@@ -232,7 +372,7 @@ public sealed partial class BrowserPane
         {
             var dialog = new ContentDialog
             {
-                XamlRoot = XamlRoot,
+                XamlRoot = TerminalPanel.XamlRoot ?? XamlRoot,
                 Title = "Stop and close this session?",
                 Content = $"\"{session.LastCommand ?? "A command"}\" is still running in session {session.Number}. " +
                           "Closing stops it and anything it started.",
@@ -643,7 +783,7 @@ public sealed partial class BrowserPane
         }
         catch (Exception error) when (IsFileError(error))
         {
-            ShowNotice("Could not remember the shell choice. It applies to this session only.");
+            ShowTerminalNotice("Could not remember the shell choice. It applies to this session only.");
         }
     }
 
@@ -652,7 +792,7 @@ public sealed partial class BrowserPane
         if (activeTerminal is not { } session || navigation.Active is not { } active) return;
         if (!session.ShellAlive || !session.Ready || session.Running)
         {
-            ShowNotice("Wait for the shell to be idle before changing folder.");
+            ShowTerminalNotice("Wait for the shell to be idle before changing folder.");
             return;
         }
         string folder = active.Path;
@@ -672,7 +812,7 @@ public sealed partial class BrowserPane
         }
         catch (Exception error) when (error is Win32Exception or InvalidOperationException)
         {
-            ShowNotice($"Could not open {url}. {error.Message}");
+            ShowTerminalNotice($"Could not open {url}. {error.Message}");
         }
     }
 
@@ -768,8 +908,13 @@ public sealed partial class BrowserPane
     {
         bool anyRunning = HasRunningTerminalSessions;
         TerminalRunningDot.Opacity = anyRunning ? 1 : 0;
-        ToolTipService.SetToolTip(TerminalToggle,
-            anyRunning ? "Terminal (a command is running)" : "Terminal");
+        ToolTipService.SetToolTip(TerminalToggle, TerminalPoppedOut
+            ? "Terminal (popped out \u2014 click to bring forward)"
+            : anyRunning ? "Terminal (a command is running)" : "Terminal");
+        ToolTipService.SetToolTip(TerminalPopOut,
+            TerminalPoppedOut ? "Dock terminal" : "Pop out terminal");
+        AutomationProperties.SetName(TerminalPopOut,
+            TerminalPoppedOut ? "Dock terminal" : "Pop out terminal");
 
         foreach (TerminalSession session in terminalSessions)
         {

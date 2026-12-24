@@ -125,6 +125,19 @@ public sealed class NavigationState
         return column;
     }
 
+    /// <summary>Replaces the whole column set (workspace switch). Selection and focus reset.</summary>
+    public void Replace(IReadOnlyList<(string Path, FolderSort Sort)> layout, int activeIndex)
+    {
+        columns.Clear();
+        selected.Clear();
+        FocusedItem = null;
+        foreach (var (path, sort) in layout)
+        {
+            columns.Add(new ColumnNavigation(path) { Sort = sort });
+        }
+        Active = columns.Count == 0 ? null : columns[Math.Clamp(activeIndex, 0, columns.Count - 1)];
+    }
+
     public void Activate(ColumnNavigation column)
     {
         if (columns.Contains(column))
