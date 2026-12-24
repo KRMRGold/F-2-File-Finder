@@ -13,7 +13,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AssemblyName>F-2</AssemblyName>
     <RootNamespace>F2.App</RootNamespace>
-    <Version>0.36.1</Version>
+    <Version>0.37.0</Version>
     <ApplicationIcon>F-2.ico</ApplicationIcon>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>

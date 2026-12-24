@@ -107,7 +107,8 @@ public sealed partial class BrowserPane : UserControl
         watchTimer.IsRepeating = false;
         watchTimer.Tick += (_, _) => RefreshChangedFolders();
         previewPlaybackTimer = DispatcherQueue.CreateTimer();
-        previewPlaybackTimer.Interval = TimeSpan.FromMilliseconds(250);
+        // 100ms keeps loop-region jumps close to the end handle.
+        previewPlaybackTimer.Interval = TimeSpan.FromMilliseconds(100);
         previewPlaybackTimer.Tick += (_, _) => UpdatePreviewPlayback();
     }
 

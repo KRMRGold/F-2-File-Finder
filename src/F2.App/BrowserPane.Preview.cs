@@ -6,7 +6,9 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using Microsoft.UI.Xaml.Shapes;
 using Windows.Data.Pdf;
 using Windows.Graphics.Imaging;
 using Windows.Media.Core;
@@ -32,6 +34,22 @@ public sealed partial class BrowserPane
     private readonly DispatcherQueueTimer previewPlaybackTimer;
     private MediaPlayer? previewPlayer;
     private bool updatingPreviewSeek;
+
+    // Playback controls v3. Loop region handles ride on the seek bar:
+    // null means the handle sits at that end of the file, so both null is
+    // the whole file. Loop and speed are opt-in per file: switching files
+    // clears the region, turns Loop off and resets speed to 1x. Mute is
+    // session-only and never touches the volume slider's level.
+    private double? previewLoopStart;
+    private double? previewLoopEnd;
+    private string? previewLoopHandle;
+    private double previewLastPosition;
+    private string? previewLoadedPath;
+    private static readonly double[] PreviewSpeeds = [1, 1.25, 1.5, 2, 0.5, 0.75];
+    private int previewSpeedIndex;
+    private bool previewMuted;
+    private double PreviewRate => PreviewSpeeds[previewSpeedIndex];
+    private bool PreviewLoopRegionActive => previewLoopStart is not null || previewLoopEnd is not null;
     private StorageFile? previewDragFile;
     private CancellationTokenSource? previewWork;
     private string? previewPath;
@@ -334,21 +352,51 @@ public sealed partial class BrowserPane
         SavePreviewDock();
     }
 
+    // Card-scoped keys: this only fires while focus is inside the card,
+    // so columns, the editor, search and the terminal keep their keys.
+    // The text page never coexists with a player, so I/O and arrows here
+    // cannot eat typing.
     private void PreviewCardKeyDown(object sender, KeyRoutedEventArgs args)
     {
-        if (pdfDocument is null)
+        if (pdfDocument is not null)
+        {
+            if (args.Key == Windows.System.VirtualKey.PageDown)
+            {
+                args.Handled = true;
+                FlipPdfPage(1);
+            }
+            else if (args.Key == Windows.System.VirtualKey.PageUp)
+            {
+                args.Handled = true;
+                FlipPdfPage(-1);
+            }
+            return;
+        }
+        if (previewPlayer is null || PreviewDuration() <= 0)
         {
             return;
         }
-        if (args.Key == Windows.System.VirtualKey.PageDown)
+        switch (args.Key)
         {
-            args.Handled = true;
-            FlipPdfPage(1);
-        }
-        else if (args.Key == Windows.System.VirtualKey.PageUp)
-        {
-            args.Handled = true;
-            FlipPdfPage(-1);
+            case Windows.System.VirtualKey.I:
+                args.Handled = true;
+                SetLoopHandle("start", previewPlayer.PlaybackSession.Position.TotalSeconds);
+                break;
+            case Windows.System.VirtualKey.O:
+                args.Handled = true;
+                SetLoopHandle("end", previewPlayer.PlaybackSession.Position.TotalSeconds);
+                break;
+            case Windows.System.VirtualKey.Left:
+            case Windows.System.VirtualKey.Right:
+                // A focused slider keeps its own arrow behavior.
+                if (IsWithin(args.OriginalSource, PreviewSeek) ||
+                    IsWithin(args.OriginalSource, PreviewVolume))
+                {
+                    return;
+                }
+                args.Handled = true;
+                SkipPreview(args.Key == Windows.System.VirtualKey.Left ? -5 : 5);
+                break;
         }
     }
 
@@ -624,17 +672,24 @@ public sealed partial class BrowserPane
         var player = new MediaPlayer
         {
             AutoPlay = false,
-            IsLoopingEnabled = PreviewLoop.IsChecked == true,
-            Volume = PreviewVolume.Value / 100
+            // Whole-file looping is the player's job; a shrunk region is
+            // jumped by the playback timer instead (see UpdatePreviewPlayback).
+            IsLoopingEnabled = PreviewLoop.IsChecked == true && !PreviewLoopRegionActive,
+            Volume = PreviewVolume.Value / 100,
+            IsMuted = previewMuted,
+            PlaybackRate = PreviewRate
         };
+        previewLastPosition = 0;
         previewPlayer = player;
         player.MediaOpened += (_, _) => DispatcherQueue.TryEnqueue(() =>
         {
             if (previewPlayer != player) return;
             PreviewState.Text = "";
-            PreviewPlay.IsEnabled = true;
+            PreviewPlay.IsEnabled = PreviewSkipBack.IsEnabled =
+                PreviewSkipForward.IsEnabled = true;
             if (PreviewAutoplay.IsChecked == true) player.Play();
             UpdatePreviewPlayback();
+            LayoutLoopHandles();
         });
         player.PlaybackSession.PlaybackStateChanged += (_, _) => DispatcherQueue.TryEnqueue(() =>
         {
@@ -648,6 +703,20 @@ public sealed partial class BrowserPane
             {
                 previewPlaybackTimer.Stop();
             }
+        });
+        player.MediaEnded += (_, _) => DispatcherQueue.TryEnqueue(() =>
+        {
+            // A region ending at the natural end (only the start handle
+            // moved) loops from here; the timer handles earlier ends.
+            if (previewPlayer != player || PreviewLoop.IsChecked != true ||
+                !PreviewLoopRegionActive)
+            {
+                return;
+            }
+            player.PlaybackSession.Position =
+                TimeSpan.FromSeconds(previewLoopStart ?? 0);
+            previewLastPosition = previewLoopStart ?? 0;
+            player.Play();
         });
         player.MediaFailed += (_, _) => DispatcherQueue.TryEnqueue(() =>
         {
@@ -692,7 +761,8 @@ public sealed partial class BrowserPane
         }
         previewPlaybackTimer.Stop();
         PreviewPlay.Content = "Play";
-        PreviewPlay.IsEnabled = PreviewSeek.IsEnabled = false;
+        PreviewPlay.IsEnabled = PreviewSeek.IsEnabled =
+            PreviewSkipBack.IsEnabled = PreviewSkipForward.IsEnabled = false;
         if (previewPlayer is not { } player) return;
         previewPlayer = null;
         PreviewMedia.SetMediaPlayer(null);
@@ -711,7 +781,10 @@ public sealed partial class BrowserPane
     private void TogglePreviewLoop(object sender, RoutedEventArgs args)
     {
         bool enabled = PreviewLoop.IsChecked == true;
-        if (previewPlayer is { } player) player.IsLoopingEnabled = enabled;
+        if (previewPlayer is { } player)
+        {
+            player.IsLoopingEnabled = enabled && !PreviewLoopRegionActive;
+        }
         SavePlaybackSetting(LoopSetting, "Loop", enabled);
     }
 
@@ -763,6 +836,20 @@ public sealed partial class BrowserPane
     {
         if (previewPlayer is not { } player) return;
         var session = player.PlaybackSession;
+        // Region loop: crossing the end handle jumps back to the start
+        // handle. Only a crossing counts, so seeking past the end on
+        // purpose plays on from there and loops at the natural end.
+        double position = session.Position.TotalSeconds;
+        double regionEnd = previewLoopEnd ?? session.NaturalDuration.TotalSeconds;
+        if (PreviewLoop.IsChecked == true && PreviewLoopRegionActive &&
+            session.PlaybackState == MediaPlaybackState.Playing &&
+            previewLoopEnd is not null &&
+            position >= regionEnd && previewLastPosition < regionEnd)
+        {
+            session.Position = TimeSpan.FromSeconds(previewLoopStart ?? 0);
+            position = previewLoopStart ?? 0;
+        }
+        previewLastPosition = position;
         PreviewPlay.Content = session.PlaybackState == MediaPlaybackState.Playing ? "Pause" : "Play";
         PreviewTime.Text = MediaDisplay.PlaybackTime(session.Position, session.NaturalDuration);
         double duration = session.NaturalDuration.TotalSeconds;
@@ -784,7 +871,181 @@ public sealed partial class BrowserPane
         if (!updatingPreviewSeek && PreviewSeek.IsEnabled && previewPlayer is { } player)
         {
             player.PlaybackSession.Position = TimeSpan.FromSeconds(args.NewValue);
+            previewLastPosition = args.NewValue;
         }
+    }
+
+    private double PreviewDuration() =>
+        previewPlayer?.PlaybackSession.NaturalDuration.TotalSeconds ?? 0;
+
+    private void SkipPreviewBack(object sender, RoutedEventArgs args) => SkipPreview(-10);
+
+    private void SkipPreviewForward(object sender, RoutedEventArgs args) => SkipPreview(10);
+
+    private void SkipPreview(double seconds)
+    {
+        if (previewPlayer is not { } player || PreviewDuration() <= 0) return;
+        double target = Math.Clamp(
+            player.PlaybackSession.Position.TotalSeconds + seconds, 0, PreviewDuration());
+        player.PlaybackSession.Position = TimeSpan.FromSeconds(target);
+        previewLastPosition = target;
+        UpdatePreviewPlayback();
+    }
+
+    private void CyclePreviewSpeed(object sender, RoutedEventArgs args)
+    {
+        previewSpeedIndex = (previewSpeedIndex + 1) % PreviewSpeeds.Length;
+        PreviewSpeedButtonText();
+        if (previewPlayer is { } player) player.PlaybackRate = PreviewRate;
+    }
+
+    private void PreviewSpeedButtonText() =>
+        PreviewSpeed.Content = FormattableString.Invariant($"{PreviewRate:0.##}×");
+
+    private void TogglePreviewMute(object sender, RoutedEventArgs args)
+    {
+        previewMuted = PreviewMute.IsChecked == true;
+        PreviewMuteIcon.Glyph = previewMuted ? "\uE74F" : "\uE767";
+        if (previewPlayer is { } player) player.IsMuted = previewMuted;
+    }
+
+    // --- Loop region handles on the seek bar ---
+
+    // The slider thumb is about 20px wide, so its travel (and the value
+    // mapping) is inset by roughly half that at each end; handles use the
+    // same inset so they line up with the thumb at 0 and at the end.
+    private const double SeekTrackInset = 10;
+
+    private void PreviewSeekHostSizeChanged(object sender, SizeChangedEventArgs args) =>
+        LayoutLoopHandles();
+
+    private void LayoutLoopHandles()
+    {
+        double width = PreviewSeekHost.ActualWidth;
+        double duration = PreviewDuration();
+        bool ready = width > 0 && duration > 0;
+        PreviewLoopOverlay.Visibility = ready ? Visibility.Visible : Visibility.Collapsed;
+        if (!ready) return;
+        double track = Math.Max(1, width - SeekTrackInset * 2);
+        double startX = SeekTrackInset + (previewLoopStart ?? 0) / duration * track;
+        double endX = SeekTrackInset + (previewLoopEnd ?? duration) / duration * track;
+        double top = (PreviewSeekHost.ActualHeight - PreviewLoopStartHandle.Height) / 2;
+        Canvas.SetLeft(PreviewLoopStartHandle, startX - PreviewLoopStartHandle.Width / 2);
+        Canvas.SetTop(PreviewLoopStartHandle, top);
+        Canvas.SetLeft(PreviewLoopEndHandle, endX - PreviewLoopEndHandle.Width / 2);
+        Canvas.SetTop(PreviewLoopEndHandle, top);
+        Canvas.SetLeft(PreviewLoopRegion, startX);
+        Canvas.SetTop(PreviewLoopRegion,
+            (PreviewSeekHost.ActualHeight - PreviewLoopRegion.Height) / 2);
+        PreviewLoopRegion.Width = Math.Max(0, endX - startX);
+        PreviewLoopRegion.Visibility = PreviewLoopRegionActive
+            ? Visibility.Visible : Visibility.Collapsed;
+        UpdateLoopHandleLabels(duration);
+    }
+
+    private void UpdateLoopHandleLabels(double duration)
+    {
+        string start = MediaDisplay.PlaybackTime(
+            TimeSpan.FromSeconds(previewLoopStart ?? 0), TimeSpan.FromSeconds(duration));
+        string end = MediaDisplay.PlaybackTime(
+            TimeSpan.FromSeconds(previewLoopEnd ?? duration), TimeSpan.FromSeconds(duration));
+        ToolTipService.SetToolTip(PreviewLoopStartHandle,
+            $"Loop start {start.Split('/')[0].Trim()} — drag, or press I at the playhead");
+        ToolTipService.SetToolTip(PreviewLoopEndHandle,
+            $"Loop end {end.Split('/')[0].Trim()} — drag, or press O at the playhead");
+        AutomationProperties.SetName(PreviewLoopStartHandle, $"Loop start handle, {start}");
+        AutomationProperties.SetName(PreviewLoopEndHandle, $"Loop end handle, {end}");
+    }
+
+    private void LoopHandlePressed(object sender, PointerRoutedEventArgs args)
+    {
+        if (sender is not Border handle || PreviewDuration() <= 0) return;
+        previewLoopHandle = handle.Tag as string;
+        handle.CapturePointer(args.Pointer);
+        args.Handled = true;
+        MoveLoopHandle(args);
+    }
+
+    private void LoopHandleMoved(object sender, PointerRoutedEventArgs args)
+    {
+        if (previewLoopHandle is null) return;
+        args.Handled = true;
+        MoveLoopHandle(args);
+    }
+
+    private void LoopHandleReleased(object sender, PointerRoutedEventArgs args)
+    {
+        if (sender is Border handle) handle.ReleasePointerCapture(args.Pointer);
+        previewLoopHandle = null;
+        args.Handled = true;
+    }
+
+    private void MoveLoopHandle(PointerRoutedEventArgs args)
+    {
+        double duration = PreviewDuration();
+        double width = PreviewSeekHost.ActualWidth;
+        if (previewLoopHandle is not { } which || duration <= 0 || width <= 0) return;
+        double track = Math.Max(1, width - SeekTrackInset * 2);
+        double fraction = Math.Clamp(
+            (args.GetCurrentPoint(PreviewSeekHost).Position.X - SeekTrackInset) / track, 0, 1);
+        SetLoopHandle(which, fraction * duration);
+    }
+
+    private void SetLoopHandle(string which, double seconds)
+    {
+        double duration = PreviewDuration();
+        if (duration <= 0) return;
+        // Handles cannot cross; keep a small gap between them. Landing
+        // within a snap of an end puts the handle back at that end.
+        double gap = Math.Min(duration / 2, Math.Max(0.1, duration * 0.005));
+        const double snap = 0.15;
+        if (which == "start")
+        {
+            double end = previewLoopEnd ?? duration;
+            double value = Math.Clamp(seconds, 0, Math.Max(0, end - gap));
+            previewLoopStart = value <= snap ? null : value;
+        }
+        else
+        {
+            double start = previewLoopStart ?? 0;
+            double value = Math.Clamp(seconds, Math.Min(duration, start + gap), duration);
+            previewLoopEnd = value >= duration - snap ? null : value;
+        }
+        if (PreviewLoopRegionActive && PreviewLoop.IsChecked != true)
+        {
+            // Shrinking the region is opting into looping.
+            PreviewLoop.IsChecked = true;
+            SavePlaybackSetting(LoopSetting, "Loop", true);
+        }
+        if (previewPlayer is { } player)
+        {
+            player.IsLoopingEnabled =
+                PreviewLoop.IsChecked == true && !PreviewLoopRegionActive;
+        }
+        LayoutLoopHandles();
+    }
+
+    // Loop and speed are opt-in per file. Hiding and re-showing the same
+    // file keeps them; loading any different file resets both.
+    private void ResetPreviewPlaybackOptions(string? path)
+    {
+        if (path is null || previewLoadedPath is null ||
+            LocalPaths.Comparer.Equals(previewLoadedPath, path))
+        {
+            previewLoadedPath ??= path;
+            return;
+        }
+        previewLoadedPath = path;
+        previewLoopStart = previewLoopEnd = null;
+        previewLoopHandle = null;
+        previewSpeedIndex = 0;
+        PreviewSpeedButtonText();
+        if (PreviewLoop.IsChecked == true)
+        {
+            PreviewLoop.IsChecked = false;
+            SavePlaybackSetting(LoopSetting, "Loop", false);
+        }
+        LayoutLoopHandles();
     }
 
     private void ResetPreviewWheel(object sender, PointerRoutedEventArgs args)
@@ -810,6 +1071,7 @@ public sealed partial class BrowserPane
         PreviewImage.Source = null;
         previewDragFile = null;
         StopPreviewMedia();
+        ResetPreviewPlaybackOptions(path);
         // Detach the shown document first so clearing the page cannot edit
         // the previous file's buffer; a dirty buffer stays in inlineBuffers.
         inlineDocument = null;

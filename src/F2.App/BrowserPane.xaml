@@ -330,19 +330,53 @@
                                 ToolTipService.ToolTip="Next page (scroll over the page)"
                                 AutomationProperties.Name="Next PDF page" />
                     </StackPanel>
-                    <Grid x:Name="PreviewPlaybackControls" Visibility="Collapsed" ColumnSpacing="6">
+                    <Grid x:Name="PreviewPlaybackControls" Visibility="Collapsed" ColumnSpacing="5">
                         <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <Button x:Name="PreviewPlay" Width="52" Content="Play" Click="TogglePreviewPlayback"
-                                Height="27" MinHeight="0" Padding="7,0" FontSize="12" IsEnabled="False" />
-                        <Slider x:Name="PreviewSeek" Grid.Column="1" MinWidth="0" VerticalAlignment="Center"
-                                Minimum="0" Maximum="1" StepFrequency="0.1" IsThumbToolTipEnabled="False"
-                                IsEnabled="False" ValueChanged="SeekPreview"
-                                AutomationProperties.Name="Playback position" />
-                        <TextBlock x:Name="PreviewTime" Grid.Column="2" FontSize="11" VerticalAlignment="Center"
+                        <Button x:Name="PreviewPlay" Width="46" Content="Play" Click="TogglePreviewPlayback"
+                                Height="27" MinHeight="0" Padding="5,0" FontSize="12" IsEnabled="False" />
+                        <Button x:Name="PreviewSkipBack" Grid.Column="1" Content="-10s" Click="SkipPreviewBack"
+                                Height="27" MinHeight="0" Padding="5,0" FontSize="12" IsEnabled="False"
+                                ToolTipService.ToolTip="Back 10 seconds (Left arrow: 5 seconds)"
+                                AutomationProperties.Name="Back 10 seconds" />
+                        <Button x:Name="PreviewSkipForward" Grid.Column="2" Content="+10s" Click="SkipPreviewForward"
+                                Height="27" MinHeight="0" Padding="5,0" FontSize="12" IsEnabled="False"
+                                ToolTipService.ToolTip="Forward 10 seconds (Right arrow: 5 seconds)"
+                                AutomationProperties.Name="Forward 10 seconds" />
+                        <!-- Loop region handles ride on the seek bar itself:
+                             drag either inward to loop that stretch, back to
+                             the ends for the whole file. The overlay canvas
+                             has no background, so only the narrow handles
+                             take clicks; seeking elsewhere is untouched. -->
+                        <Grid x:Name="PreviewSeekHost" Grid.Column="3" Height="27"
+                              SizeChanged="PreviewSeekHostSizeChanged">
+                            <Slider x:Name="PreviewSeek" MinWidth="0" VerticalAlignment="Center"
+                                    Minimum="0" Maximum="1" StepFrequency="0.1" IsThumbToolTipEnabled="False"
+                                    IsEnabled="False" ValueChanged="SeekPreview"
+                                    AutomationProperties.Name="Playback position" />
+                            <Canvas x:Name="PreviewLoopOverlay">
+                                <Rectangle x:Name="PreviewLoopRegion" Height="6" IsHitTestVisible="False"
+                                           Fill="{ThemeResource AccentTextFillColorPrimaryBrush}" Opacity="0.45" />
+                                <Border x:Name="PreviewLoopStartHandle" Tag="start" Width="9" Height="18"
+                                        CornerRadius="3" Background="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                        PointerPressed="LoopHandlePressed" PointerMoved="LoopHandleMoved"
+                                        PointerReleased="LoopHandleReleased" PointerCanceled="LoopHandleReleased"
+                                        ToolTipService.ToolTip="Loop start: drag, or press I at the playhead"
+                                        AutomationProperties.Name="Loop start handle" />
+                                <Border x:Name="PreviewLoopEndHandle" Tag="end" Width="9" Height="18"
+                                        CornerRadius="3" Background="{ThemeResource AccentTextFillColorPrimaryBrush}"
+                                        PointerPressed="LoopHandlePressed" PointerMoved="LoopHandleMoved"
+                                        PointerReleased="LoopHandleReleased" PointerCanceled="LoopHandleReleased"
+                                        ToolTipService.ToolTip="Loop end: drag, or press O at the playhead"
+                                        AutomationProperties.Name="Loop end handle" />
+                            </Canvas>
+                        </Grid>
+                        <TextBlock x:Name="PreviewTime" Grid.Column="4" FontSize="11" VerticalAlignment="Center"
                                    ToolTipService.ToolTip="Elapsed / total time" />
                     </Grid>
                     <StackPanel Orientation="Horizontal" Spacing="5">
@@ -352,20 +386,30 @@
                         <Button Content="Open with…" Click="OpenPreviewWith" Height="27" MinHeight="0"
                                 Padding="7,0" FontSize="12" />
                     </StackPanel>
-                    <StackPanel Orientation="Horizontal" Spacing="5"
+                    <StackPanel Orientation="Horizontal" Spacing="4"
                                 Visibility="{Binding Visibility, ElementName=PreviewPlaybackControls}">
                         <ToggleButton x:Name="PreviewAutoplay" Content="Autoplay" Click="TogglePreviewAutoplay"
-                                      Height="27" MinHeight="0" Padding="7,0" FontSize="12"
+                                      Height="27" MinHeight="0" Padding="5,0" FontSize="12"
                                       Visibility="{Binding Visibility, ElementName=PreviewPlaybackControls}"
                                       ToolTipService.ToolTip="Start audio and video automatically when selected" />
                         <ToggleButton x:Name="PreviewLoop" Content="Loop" Click="TogglePreviewLoop"
-                                      Height="27" MinHeight="0" Padding="7,0" FontSize="12"
+                                      Height="27" MinHeight="0" Padding="5,0" FontSize="12"
                                       Visibility="{Binding Visibility, ElementName=PreviewPlaybackControls}"
-                                      ToolTipService.ToolTip="Repeat the current audio or video" />
-                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center"
+                                      ToolTipService.ToolTip="Repeat the current audio or video, or the loop region between the seek-bar handles. Turns off when you switch files" />
+                        <Button x:Name="PreviewSpeed" Content="1×" Click="CyclePreviewSpeed"
+                                Height="27" MinWidth="38" MinHeight="0" Padding="5,0" FontSize="12"
+                                Visibility="{Binding Visibility, ElementName=PreviewPlaybackControls}"
+                                ToolTipService.ToolTip="Playback speed. Click to cycle; resets to 1× on file switch"
+                                AutomationProperties.Name="Playback speed" />
+                        <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center"
                                     Visibility="{Binding Visibility, ElementName=PreviewPlaybackControls}">
-                            <FontIcon Glyph="&#xE767;" FontSize="13" />
-                            <Slider x:Name="PreviewVolume" Width="76" MinWidth="0" Height="27" MinHeight="0"
+                            <ToggleButton x:Name="PreviewMute" Click="TogglePreviewMute"
+                                          Width="27" Height="27" MinWidth="0" MinHeight="0" Padding="0"
+                                          ToolTipService.ToolTip="Mute preview (volume slider keeps its level)"
+                                          AutomationProperties.Name="Mute preview">
+                                <FontIcon x:Name="PreviewMuteIcon" Glyph="&#xE767;" FontSize="13" />
+                            </ToggleButton>
+                            <Slider x:Name="PreviewVolume" Width="52" MinWidth="0" Height="27" MinHeight="0"
                                     Minimum="0" Maximum="100" Value="100" StepFrequency="1"
                                     AutomationProperties.Name="Preview volume" ToolTipService.ToolTip="Preview volume (%)"
                                     ValueChanged="ChangePreviewVolume" />
