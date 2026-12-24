@@ -557,7 +557,6 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <ScrollViewer HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto"
                                   VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
@@ -582,18 +581,10 @@
                             </StackPanel>
                         </StackPanel>
                     </ScrollViewer>
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
-                        <ToggleButton x:Name="TerminalGitBash" Content="Git Bash" Click="ChooseTerminalGitBash"
-                                      Height="27" MinHeight="0" Padding="7,0" FontSize="12"
-                                      ToolTipService.ToolTip="Switch this session to Git Bash" />
-                        <ToggleButton x:Name="TerminalPowerShell" Content="PowerShell" Click="ChooseTerminalPowerShell"
-                                      Height="27" MinHeight="0" Padding="7,0" FontSize="12"
-                                      ToolTipService.ToolTip="Switch this session to PowerShell" />
-                    </StackPanel>
-                    <Button x:Name="TerminalGoToFolder" Grid.Column="2" Content="Active folder" Click="TerminalCdToActiveFolder"
+                    <Button x:Name="TerminalGoToFolder" Grid.Column="1" Content="Active folder" Click="TerminalCdToActiveFolder"
                             Height="27" MinHeight="0" Padding="7,0" FontSize="12"
                             ToolTipService.ToolTip="Change this session to the active column folder" />
-                    <Button Grid.Column="3" Style="{StaticResource ToolbarIcon}" Click="CloseTerminalPanel"
+                    <Button Grid.Column="2" Style="{StaticResource ToolbarIcon}" Click="CloseTerminalPanel"
                             ToolTipService.ToolTip="Hide terminal (sessions keep running)" AutomationProperties.Name="Hide terminal">
                         <FontIcon Glyph="&#xE711;" FontSize="12" />
                     </Button>

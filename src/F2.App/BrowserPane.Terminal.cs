@@ -647,37 +647,6 @@ public sealed partial class BrowserPane
         }
     }
 
-    private void ChooseTerminalGitBash(object sender, RoutedEventArgs args) =>
-        ChooseTerminalShell(TerminalShellKind.GitBash);
-
-    private void ChooseTerminalPowerShell(object sender, RoutedEventArgs args) =>
-        ChooseTerminalShell(TerminalShellKind.PowerShell);
-
-    private void ChooseTerminalShell(TerminalShellKind kind)
-    {
-        if (activeTerminal is not { } session)
-        {
-            UpdateTerminalControls();
-            return;
-        }
-        RememberPreferredShell(kind);
-
-        if (session.Kind == kind)
-        {
-            UpdateTerminalControls();
-            return;
-        }
-        if (session.Running || session.HasChildren)
-        {
-            ShowNotice("Stop the running command before switching shells.");
-            UpdateTerminalControls();
-            return;
-        }
-        session.Kind = kind;
-        StartShell(session, session.Folder);
-        TerminalInput.Focus(FocusState.Programmatic);
-    }
-
     private void TerminalCdToActiveFolder(object sender, RoutedEventArgs args)
     {
         if (activeTerminal is not { } session || navigation.Active is not { } active) return;
@@ -827,10 +796,6 @@ public sealed partial class BrowserPane
         ToolTipService.SetToolTip(TerminalOpenLocalhost, active?.LocalhostUrl);
         TerminalGoToFolder.IsEnabled = active is { ShellAlive: true, Ready: true, Running: false } &&
                                        navigation.Active is not null;
-        TerminalGitBash.IsChecked = active?.Kind == TerminalShellKind.GitBash;
-        TerminalPowerShell.IsChecked = active?.Kind == TerminalShellKind.PowerShell;
-        TerminalGitBash.IsEnabled = TerminalPowerShell.IsEnabled =
-            active is not null && !active.Running && !active.HasChildren;
         TerminalInput.IsEnabled = active is not null;
         TerminalInput.PlaceholderText = active switch
         {
