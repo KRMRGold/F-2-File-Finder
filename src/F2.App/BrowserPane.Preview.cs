@@ -25,6 +25,8 @@ public sealed partial class BrowserPane
 
     private static readonly string VolumeSetting = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "F-2", "volume.txt");
+    private static readonly string DockSetting = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "F-2", "preview-dock.txt");
     private bool previewVolumeChanged;
 
     private readonly DispatcherQueueTimer previewPlaybackTimer;
@@ -56,6 +58,16 @@ public sealed partial class BrowserPane
     private int pdfWheelDelta;
     private CancellationTokenSource? pdfRenderWork;
     private int pdfRenderGeneration;
+
+    // Preview docking: one card element moved by grid position between the
+    // bottom row and a left/right column beside the columns, so inline
+    // buffers, media playback, PDF state and focus survive a dock change.
+    // Git and terminal stay bottom in every dock.
+    private enum PreviewDock { Bottom, Left, Right }
+    private PreviewDock previewDock = PreviewDock.Bottom;
+    private double previewSideWidth = 340;
+    private double previewBottomHeight = 170;
+    private bool previewMediaDetailsWide;
 
     /// <summary>Set by MainWindow: is this file open in an editor tab?</summary>
     internal Func<string, bool>? IsOpenInEditorTab { get; set; }
@@ -123,6 +135,203 @@ public sealed partial class BrowserPane
         // PageUp/PageDown flip PDF pages only while focus is inside the
         // card (e.g. on the page buttons); columns/editor keep their keys.
         PreviewCard.KeyDown += PreviewCardKeyDown;
+        LoadPreviewDock();
+        ApplyPreviewDock();
+    }
+
+    private void LoadPreviewDock()
+    {
+        try
+        {
+            // "right|340|170"; anything unparsable keeps the bottom default.
+            string[] parts = File.ReadAllText(DockSetting).Trim().Split('|');
+            previewDock = parts[0] switch
+            {
+                "left" => PreviewDock.Left,
+                "right" => PreviewDock.Right,
+                _ => PreviewDock.Bottom,
+            };
+            if (parts.Length > 1 && double.TryParse(parts[1],
+                    System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out double width))
+            {
+                previewSideWidth = Math.Clamp(width, 280, 900);
+            }
+            if (parts.Length > 2 && double.TryParse(parts[2],
+                    System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out double height))
+            {
+                previewBottomHeight = Math.Clamp(height, 90, 900);
+            }
+        }
+        catch (Exception error) when (IsFileError(error))
+        {
+            // Missing or unreadable setting: bottom dock, default sizes.
+        }
+    }
+
+    private void SavePreviewDock()
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(DockSetting)!);
+            string dock = previewDock switch
+            {
+                PreviewDock.Left => "left",
+                PreviewDock.Right => "right",
+                _ => "bottom",
+            };
+            File.WriteAllText(DockSetting, string.Create(
+                System.Globalization.CultureInfo.InvariantCulture,
+                $"{dock}|{previewSideWidth:0}|{previewBottomHeight:0}"));
+        }
+        catch (Exception error) when (IsFileError(error))
+        {
+            ShowNotice("Could not remember the preview dock. It applies to this session only.");
+        }
+    }
+
+    private void DockPreviewBottom(object sender, RoutedEventArgs args) =>
+        SetPreviewDock(PreviewDock.Bottom);
+
+    private void DockPreviewLeft(object sender, RoutedEventArgs args) =>
+        SetPreviewDock(PreviewDock.Left);
+
+    private void DockPreviewRight(object sender, RoutedEventArgs args) =>
+        SetPreviewDock(PreviewDock.Right);
+
+    private void SetPreviewDock(PreviewDock dock)
+    {
+        previewDock = dock;
+        ApplyPreviewDock();
+        SavePreviewDock();
+    }
+
+    private void ApplyPreviewDock()
+    {
+        bool side = previewDock != PreviewDock.Bottom;
+        bool visible = PreviewCard.Visibility == Visibility.Visible;
+
+        PreviewDockBottom.IsChecked = previewDock == PreviewDock.Bottom;
+        PreviewDockLeft.IsChecked = previewDock == PreviewDock.Left;
+        PreviewDockRight.IsChecked = previewDock == PreviewDock.Right;
+        // Dock glyph: accent bar on the docked edge of the little panel icon.
+        PreviewDockGlyph.Width = side ? 4 : double.NaN;
+        PreviewDockGlyph.Height = side ? double.NaN : 4;
+        PreviewDockGlyph.HorizontalAlignment = previewDock switch
+        {
+            PreviewDock.Left => HorizontalAlignment.Left,
+            PreviewDock.Right => HorizontalAlignment.Right,
+            _ => HorizontalAlignment.Stretch,
+        };
+        PreviewDockGlyph.VerticalAlignment = side
+            ? VerticalAlignment.Stretch : VerticalAlignment.Bottom;
+
+        // Keep some room for the columns even if a remembered width no
+        // longer fits the window; the stored width itself is untouched.
+        double sideWidth = BrowserLayout.ActualWidth > 0
+            ? Math.Min(previewSideWidth, Math.Max(280, BrowserLayout.ActualWidth - 320))
+            : previewSideWidth;
+        PreviewLeftColumn.Width = new GridLength(
+            previewDock == PreviewDock.Left && visible ? sideWidth : 0);
+        PreviewRightColumn.Width = new GridLength(
+            previewDock == PreviewDock.Right && visible ? sideWidth : 0);
+
+        if (!side)
+        {
+            Grid.SetRow(PreviewCard, 2);
+            Grid.SetColumn(PreviewCard, 0);
+            Grid.SetColumnSpan(PreviewCard, 3);
+            PreviewCard.Width = double.NaN;
+            PreviewCard.Height = previewBottomHeight;
+            PreviewCard.Margin = new Thickness(0, 4, 0, 0);
+            PreviewCard.MinHeight = previewMediaDetailsWide ? 138 : 0;
+
+            PreviewMediaColumn.Width = new GridLength(2, GridUnitType.Star);
+            PreviewDetailsColumn.MinWidth = 216;
+            PreviewDetailsColumn.Width = previewMediaDetailsWide
+                ? new GridLength(302) : new GridLength(1, GridUnitType.Star);
+            PreviewButtonsColumn.Width = GridLength.Auto;
+            PreviewMediaRow.Height = new GridLength(1, GridUnitType.Star);
+            PreviewDetailsRow.Height = new GridLength(0);
+            Grid.SetRow(PreviewMediaFrame, 0);
+            Grid.SetColumn(PreviewMediaFrame, 0);
+            Grid.SetColumnSpan(PreviewMediaFrame, 1);
+            Grid.SetRow(PreviewDetails, 0);
+            Grid.SetColumn(PreviewDetails, 1);
+            Grid.SetColumnSpan(PreviewDetails, 1);
+            PreviewDetails.VerticalAlignment = VerticalAlignment.Center;
+            Grid.SetRow(PreviewCardButtons, 0);
+            Grid.SetColumn(PreviewCardButtons, 2);
+            Grid.SetColumnSpan(PreviewCardButtons, 1);
+        }
+        else
+        {
+            Grid.SetRow(PreviewCard, 1);
+            Grid.SetColumn(PreviewCard, previewDock == PreviewDock.Left ? 0 : 2);
+            Grid.SetColumnSpan(PreviewCard, 1);
+            PreviewCard.Width = sideWidth;
+            PreviewCard.Height = double.NaN;
+            PreviewCard.MinHeight = 0;
+            PreviewCard.Margin = previewDock == PreviewDock.Left
+                ? new Thickness(0, 0, 4, 0) : new Thickness(4, 0, 0, 0);
+
+            // Tall card: media on top, details underneath, buttons over the
+            // media's top-right corner.
+            PreviewMediaColumn.Width = new GridLength(1, GridUnitType.Star);
+            PreviewDetailsColumn.MinWidth = 0;
+            PreviewDetailsColumn.Width = GridLength.Auto;
+            PreviewButtonsColumn.Width = new GridLength(0);
+            PreviewMediaRow.Height = new GridLength(1, GridUnitType.Star);
+            PreviewDetailsRow.Height = GridLength.Auto;
+            Grid.SetRow(PreviewMediaFrame, 0);
+            Grid.SetColumn(PreviewMediaFrame, 0);
+            Grid.SetColumnSpan(PreviewMediaFrame, 3);
+            Grid.SetRow(PreviewDetails, 1);
+            Grid.SetColumn(PreviewDetails, 0);
+            Grid.SetColumnSpan(PreviewDetails, 3);
+            PreviewDetails.VerticalAlignment = VerticalAlignment.Top;
+            Grid.SetRow(PreviewCardButtons, 0);
+            Grid.SetColumn(PreviewCardButtons, 0);
+            Grid.SetColumnSpan(PreviewCardButtons, 3);
+        }
+        UpdatePreviewResizeThumbs();
+    }
+
+    private void UpdatePreviewResizeThumbs()
+    {
+        bool visible = PreviewCard.Visibility == Visibility.Visible;
+        PreviewResizeThumb.Visibility = visible && previewDock == PreviewDock.Bottom
+            ? Visibility.Visible : Visibility.Collapsed;
+        bool side = visible && previewDock != PreviewDock.Bottom;
+        PreviewSideResizeThumb.Visibility = side ? Visibility.Visible : Visibility.Collapsed;
+        if (side)
+        {
+            // Thumb sits on the card's inner edge, overlapping it slightly.
+            Grid.SetColumn(PreviewSideResizeThumb, previewDock == PreviewDock.Left ? 0 : 2);
+            PreviewSideResizeThumb.HorizontalAlignment = previewDock == PreviewDock.Left
+                ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+            PreviewSideResizeThumb.Margin = previewDock == PreviewDock.Left
+                ? new Thickness(0, 0, -9, 0) : new Thickness(-9, 0, 0, 0);
+        }
+    }
+
+    private void ResizePreviewSidePanel(object sender, DragDeltaEventArgs args)
+    {
+        double change = previewDock == PreviewDock.Left
+            ? args.HorizontalChange : -args.HorizontalChange;
+        double maximum = Math.Max(280, BrowserLayout.ActualWidth - 320);
+        previewSideWidth = Math.Clamp(previewSideWidth + change, 280, maximum);
+        ApplyPreviewDock();
+    }
+
+    private void PreviewResizeCompleted(object sender, DragCompletedEventArgs args)
+    {
+        if (previewDock == PreviewDock.Bottom && !double.IsNaN(PreviewCard.Height))
+        {
+            previewBottomHeight = PreviewCard.Height;
+        }
+        SavePreviewDock();
     }
 
     private void PreviewCardKeyDown(object sender, KeyRoutedEventArgs args)
@@ -450,8 +659,12 @@ public sealed partial class BrowserPane
         {
             PreviewMedia.SetMediaPlayer(player);
             PreviewMedia.Visibility = Visibility.Visible;
-            PreviewCard.MinHeight = 138;
-            PreviewDetailsColumn.Width = new GridLength(302);
+            previewMediaDetailsWide = true;
+            if (previewDock == PreviewDock.Bottom)
+            {
+                PreviewCard.MinHeight = 138;
+                PreviewDetailsColumn.Width = new GridLength(302);
+            }
             PreviewTime.Text = MediaDisplay.PlaybackTime(TimeSpan.Zero, TimeSpan.Zero);
             PreviewPlaybackControls.Visibility = Visibility.Visible;
             player.Source = MediaSource.CreateFromStorageFile(file);
@@ -466,8 +679,12 @@ public sealed partial class BrowserPane
     private void StopPreviewMedia()
     {
         PreviewMedia.Visibility = PreviewPlaybackControls.Visibility = Visibility.Collapsed;
-        PreviewCard.MinHeight = 0;
-        PreviewDetailsColumn.Width = new GridLength(1, GridUnitType.Star);
+        previewMediaDetailsWide = false;
+        if (previewDock == PreviewDock.Bottom)
+        {
+            PreviewCard.MinHeight = 0;
+            PreviewDetailsColumn.Width = new GridLength(1, GridUnitType.Star);
+        }
         if (previewVolumeChanged)
         {
             SavePlaybackSetting(VolumeSetting, "volume", true, ((int)PreviewVolume.Value).ToString());
@@ -610,6 +827,7 @@ public sealed partial class BrowserPane
         {
             previewWheelDelta = 0;
             PreviewCard.Visibility = Visibility.Collapsed;
+            ApplyPreviewDock();
             return;
         }
 
@@ -625,6 +843,7 @@ public sealed partial class BrowserPane
         AutomationProperties.SetName(PreviewText, $"Edit {name}");
         PreviewState.Text = "Loading preview…";
         PreviewCard.Visibility = Visibility.Visible;
+        ApplyPreviewDock();
         using var work = new CancellationTokenSource();
         previewWork = work;
         try

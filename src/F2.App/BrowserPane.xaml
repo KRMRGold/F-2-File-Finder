@@ -17,6 +17,9 @@
             <Setter Property="Margin" Value="0,-10,0,0" />
             <Setter Property="VerticalAlignment" Value="Top" />
         </Style>
+        <Style x:Key="SideResizeGapStyle" TargetType="Thumb" BasedOn="{StaticResource ResizeGapStyle}">
+            <Setter Property="Width" Value="18" />
+        </Style>
         <DataTemplate x:Key="BrowserRowTemplate">
             <Grid MinHeight="25" ToolTipService.ToolTip="{Binding RowToolTip}" AutomationProperties.HelpText="{Binding RowToolTip}">
                 <Border Visibility="{Binding DropHighlight}" CornerRadius="4" Margin="-3,1,-5,1"
@@ -65,6 +68,11 @@
     </UserControl.Resources>
 
     <Grid x:Name="BrowserLayout">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition x:Name="PreviewLeftColumn" Width="0" />
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition x:Name="PreviewRightColumn" Width="0" />
+        </Grid.ColumnDefinitions>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
@@ -74,7 +82,7 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <Grid x:Name="BrowserToolbar" ColumnSpacing="4">
+        <Grid x:Name="BrowserToolbar" Grid.ColumnSpan="3" ColumnSpacing="4">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
@@ -173,7 +181,7 @@
             </StackPanel>
         </Grid>
 
-        <Grid x:Name="SearchBar" Visibility="Collapsed" ColumnSpacing="4" Margin="0,0,0,4">
+        <Grid x:Name="SearchBar" Grid.ColumnSpan="3" Visibility="Collapsed" ColumnSpacing="4" Margin="0,0,0,4">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
@@ -186,7 +194,7 @@
             </Button>
         </Grid>
 
-        <Grid Grid.Row="1">
+        <Grid x:Name="ColumnsHost" Grid.Row="1" Grid.Column="1">
             <Border x:Name="EmptyCard" Style="{StaticResource BrowserCard}">
                 <TextBlock Text="Choose a folder to start browsing." Margin="12"
                            HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" />
@@ -253,17 +261,21 @@
             </ScrollViewer>
         </Grid>
 
-        <Border x:Name="PreviewCard" Grid.Row="2" Height="170" Padding="8" Margin="0,4,0,0" Visibility="Collapsed"
+        <Border x:Name="PreviewCard" Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="3" Height="170" Padding="8" Margin="0,4,0,0" Visibility="Collapsed"
                 PointerExited="ResetPreviewWheel"
                 ContextRequested="PreviewContextRequested"
                 Style="{StaticResource BrowserCard}">
-            <Grid ColumnSpacing="12">
+            <Grid x:Name="PreviewCardGrid" ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="2*" />
+                    <ColumnDefinition x:Name="PreviewMediaColumn" Width="2*" />
                     <ColumnDefinition x:Name="PreviewDetailsColumn" Width="*" MinWidth="216" />
-                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition x:Name="PreviewButtonsColumn" Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <Border CornerRadius="4" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
+                <Grid.RowDefinitions>
+                    <RowDefinition x:Name="PreviewMediaRow" Height="*" />
+                    <RowDefinition x:Name="PreviewDetailsRow" Height="0" />
+                </Grid.RowDefinitions>
+                <Border x:Name="PreviewMediaFrame" CornerRadius="4" Background="{ThemeResource SolidBackgroundFillColorBaseBrush}">
                     <Grid>
                         <Image x:Name="PreviewImage" Stretch="Uniform"
                                DoubleTapped="OpenPreviewDefault" CanDrag="True" DragStarting="DragPreviewFile"
@@ -299,7 +311,7 @@
                                    TextWrapping="Wrap" Margin="8" FontSize="12" />
                     </Grid>
                 </Border>
-                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                <StackPanel x:Name="PreviewDetails" Grid.Column="1" VerticalAlignment="Center" Spacing="4">
                     <TextBlock x:Name="PreviewName" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
                                CanDrag="True" DragStarting="DragPreviewFile" />
                     <TextBlock x:Name="PreviewSize" Foreground="{ThemeResource TextFillColorSecondaryBrush}" FontSize="12" />
@@ -339,6 +351,9 @@
                                 ToolTipService.ToolTip="Save changes (Ctrl+S)" AutomationProperties.Name="Save text file" />
                         <Button Content="Open with…" Click="OpenPreviewWith" Height="27" MinHeight="0"
                                 Padding="7,0" FontSize="12" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="5"
+                                Visibility="{Binding Visibility, ElementName=PreviewPlaybackControls}">
                         <ToggleButton x:Name="PreviewAutoplay" Content="Autoplay" Click="TogglePreviewAutoplay"
                                       Height="27" MinHeight="0" Padding="7,0" FontSize="12"
                                       Visibility="{Binding Visibility, ElementName=PreviewPlaybackControls}"
@@ -357,14 +372,35 @@
                         </StackPanel>
                     </StackPanel>
                 </StackPanel>
-                <Button Grid.Column="2" VerticalAlignment="Top" Style="{StaticResource ToolbarIcon}"
-                        Click="HideImagePreview" ToolTipService.ToolTip="Hide preview" AutomationProperties.Name="Hide preview">
-                    <FontIcon Glyph="&#xE711;" FontSize="11" />
-                </Button>
+                <StackPanel x:Name="PreviewCardButtons" Grid.Column="2" Orientation="Horizontal" Spacing="4"
+                            VerticalAlignment="Top" HorizontalAlignment="Right">
+                    <Button x:Name="PreviewDockButton" Style="{StaticResource ToolbarIcon}"
+                            ToolTipService.ToolTip="Dock preview" AutomationProperties.Name="Dock preview">
+                        <Grid Width="16" Height="12">
+                            <Border BorderThickness="1" BorderBrush="{ThemeResource TextFillColorPrimaryBrush}" />
+                            <Rectangle x:Name="PreviewDockGlyph" Height="4" VerticalAlignment="Bottom"
+                                       Fill="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                        </Grid>
+                        <Button.Flyout>
+                            <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                <RadioMenuFlyoutItem x:Name="PreviewDockBottom" Text="Bottom" GroupName="PreviewDock"
+                                                     Click="DockPreviewBottom" />
+                                <RadioMenuFlyoutItem x:Name="PreviewDockLeft" Text="Left" GroupName="PreviewDock"
+                                                     Click="DockPreviewLeft" />
+                                <RadioMenuFlyoutItem x:Name="PreviewDockRight" Text="Right" GroupName="PreviewDock"
+                                                     Click="DockPreviewRight" />
+                            </MenuFlyout>
+                        </Button.Flyout>
+                    </Button>
+                    <Button Style="{StaticResource ToolbarIcon}"
+                            Click="HideImagePreview" ToolTipService.ToolTip="Hide preview" AutomationProperties.Name="Hide preview">
+                        <FontIcon Glyph="&#xE711;" FontSize="11" />
+                    </Button>
+                </StackPanel>
             </Grid>
         </Border>
 
-        <Border x:Name="GitPanel" Grid.Row="3" Visibility="Collapsed" Style="{StaticResource BrowserCard}" Padding="8" Margin="0,4,0,0">
+        <Border x:Name="GitPanel" Grid.Row="3" Grid.ColumnSpan="3" Visibility="Collapsed" Style="{StaticResource BrowserCard}" Padding="8" Margin="0,4,0,0">
             <Grid>
             <Grid x:Name="GitDetails" Visibility="Collapsed" RowSpacing="6">
                 <Grid.RowDefinitions>
@@ -561,7 +597,7 @@
             </Grid>
         </Border>
 
-        <Border x:Name="TerminalPanel" Grid.Row="4" Height="248" Visibility="Collapsed"
+        <Border x:Name="TerminalPanel" Grid.Row="4" Grid.ColumnSpan="3" Height="248" Visibility="Collapsed"
                 Style="{StaticResource BrowserCard}" Padding="8" Margin="0,4,0,0">
             <Grid RowSpacing="5">
                 <Grid.RowDefinitions>
@@ -651,17 +687,22 @@
             </Grid>
         </Border>
 
-        <Thumb Grid.Row="2" Style="{StaticResource PanelResizeGapStyle}"
-               Visibility="{Binding Visibility, ElementName=PreviewCard}"
-               DragDelta="ResizePreviewPanel" AutomationProperties.Name="Resize image preview" />
-        <Thumb Grid.Row="3" Style="{StaticResource PanelResizeGapStyle}"
+        <Thumb x:Name="PreviewResizeThumb" Grid.Row="2" Grid.ColumnSpan="3" Style="{StaticResource PanelResizeGapStyle}"
+               Visibility="Collapsed"
+               DragDelta="ResizePreviewPanel" DragCompleted="PreviewResizeCompleted"
+               AutomationProperties.Name="Resize image preview" />
+        <Thumb x:Name="PreviewSideResizeThumb" Grid.Row="1" Style="{StaticResource SideResizeGapStyle}"
+               Visibility="Collapsed"
+               DragDelta="ResizePreviewSidePanel" DragCompleted="PreviewResizeCompleted"
+               AutomationProperties.Name="Resize preview" />
+        <Thumb Grid.Row="3" Grid.ColumnSpan="3" Style="{StaticResource PanelResizeGapStyle}"
                Visibility="{Binding Visibility, ElementName=GitPanel}"
                DragDelta="ResizeGitPanel" AutomationProperties.Name="Resize Git panel" />
-        <Thumb x:Name="TerminalResizeThumb" Grid.Row="4" Style="{StaticResource PanelResizeGapStyle}"
+        <Thumb x:Name="TerminalResizeThumb" Grid.Row="4" Grid.ColumnSpan="3" Style="{StaticResource PanelResizeGapStyle}"
                Visibility="Collapsed"
                DragDelta="ResizeTerminalPanel" AutomationProperties.Name="Resize terminal panel" />
 
-        <Grid x:Name="StatusRow" Grid.Row="5" Visibility="Collapsed" Margin="0,4,0,0">
+        <Grid x:Name="StatusRow" Grid.Row="5" Grid.ColumnSpan="3" Visibility="Collapsed" Margin="0,4,0,0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
@@ -676,7 +717,7 @@
             </Button>
         </Grid>
 
-        <Canvas Grid.RowSpan="5" IsHitTestVisible="False">
+        <Canvas Grid.RowSpan="6" Grid.ColumnSpan="3" IsHitTestVisible="False">
             <Border x:Name="ColumnDropLine" Width="3" CornerRadius="1" Visibility="Collapsed"
                     Background="{StaticResource DropTargetBrush}" />
             <Border x:Name="SelectionBox" Visibility="Collapsed" BorderThickness="1"

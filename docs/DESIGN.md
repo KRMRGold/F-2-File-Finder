@@ -8,7 +8,7 @@
 >
 > **Development workflow:** Development State Machine Workflow, initially adopted at **v1.9.2**
 >
-> **Implementation status:** WinUI prototype candidate 0.35.0. See the [development record](DEVELOPMENT.md) for build and verification results.
+> **Implementation status:** WinUI prototype candidate 0.36.0. See the [development record](DEVELOPMENT.md) for build and verification results.
 
 
 ## 1. Purpose
@@ -90,7 +90,7 @@ Current file-browser features include:
 - Rename, create, copy, move, and delete local files and folders; restore deleted items from the Windows Recycle Bin and undo or redo supported operations in the current session.
 - Search the active folder and its subfolders by name, pin favorite locations, and restore the previous column session.
 - Automatic updates to open and expanded folders and active search results when files change.
-- In-app previews for images, animated GIFs, audio, video, PDFs, and Markdown/text files in one mixed wheel sequence. PDF pages render with the built-in Windows PDF API; wheel over the page flips pages, wheel on the black sides cycles files. Playback starts on request by default. The media viewer remembers Autoplay and Loop independently. Supported formats depend on Windows codecs.
+- In-app previews for images, animated GIFs, audio, video, PDFs, and Markdown/text files in one mixed wheel sequence. The preview card docks bottom, left, or right (menu on the card, remembered with its sizes); side docks are tall with details under the media, while Git and the terminal stay bottom. PDF pages render with the built-in Windows PDF API; wheel over the page flips pages, wheel on the black sides cycles files. Playback starts on request by default. The media viewer remembers Autoplay and Loop independently. Supported formats depend on Windows codecs.
 - A hidden piped terminal panel (Git Bash or PowerShell sessions) beside Git, built for background dev servers rather than full-screen terminal programs; hiding it never stops a session, and it can pop out into its own window.
 - Middle-click closes columns, editor tabs, and terminal tabs; named workspaces save and restore column layouts.
 - An integrated text editor with Markdown preview and multiple document buffers, and a Git workspace (usage details in [development record](DEVELOPMENT.md)).
