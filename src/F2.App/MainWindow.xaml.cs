@@ -302,7 +302,8 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (canClose || (!busy && !workspace.Buffers.Any(buffer => buffer.IsDirty)))
+        if (canClose || (!busy && !workspace.Buffers.Any(buffer => buffer.IsDirty) &&
+                         !Browser.HasRunningTerminalSessions))
         {
             return;
         }
@@ -316,11 +317,32 @@ public sealed partial class MainWindow : Window
         busy = true;
         try
         {
-            SetEditorOpen(true);
-            foreach (TextDocument document in workspace.Buffers.Where(buffer => buffer.IsDirty))
+            if (workspace.Buffers.Any(buffer => buffer.IsDirty))
             {
-                Tabs.SelectedItem = views.Values.First(view => view.Document == document).Tab;
-                if (!await ConfirmCloseAsync(document))
+                SetEditorOpen(true);
+                foreach (TextDocument document in workspace.Buffers.Where(buffer => buffer.IsDirty))
+                {
+                    Tabs.SelectedItem = views.Values.First(view => view.Document == document).Tab;
+                    if (!await ConfirmCloseAsync(document))
+                    {
+                        return;
+                    }
+                }
+            }
+
+            if (Browser.HasRunningTerminalSessions)
+            {
+                var dialog = new ContentDialog
+                {
+                    XamlRoot = Root.XamlRoot,
+                    Title = "Stop terminal sessions and close?",
+                    Content = $"Still running: {Browser.RunningTerminalSummary}. " +
+                              "Closing F-2 stops terminal sessions and anything they started.",
+                    PrimaryButtonText = "Stop and close",
+                    CloseButtonText = "Cancel",
+                    DefaultButton = ContentDialogButton.Close,
+                };
+                if (await dialog.ShowAsync() != ContentDialogResult.Primary)
                 {
                     return;
                 }

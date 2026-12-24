@@ -91,6 +91,8 @@ public sealed partial class BrowserPane : UserControl
         PreviewAutoplay.IsChecked = File.Exists(AutoplaySetting);
         PreviewLoop.IsChecked = File.Exists(LoopSetting);
         LoadPreviewVolume();
+        InitPreview();
+        InitTerminal();
         WireFileDrag();
         WireGitSelectionDrag();
         PathBox.AddHandler(PointerReleasedEvent, new PointerEventHandler(SelectAddress), handledEventsToo: true);
@@ -151,6 +153,7 @@ public sealed partial class BrowserPane : UserControl
         StopFolderWatching();
         previewWork?.Cancel();
         StopPreviewMedia();
+        StopTerminalSessions();
         gitRead?.Cancel();
         overviewRead?.Cancel();
         gitDiffRead?.Cancel();
@@ -488,6 +491,7 @@ public sealed partial class BrowserPane : UserControl
             ChooseFolderButton.IsEnabled = !IsTransferring;
             NewColumnButton.IsEnabled = !IsTransferring;
             GitToggle.IsEnabled = !IsTransferring;
+            UpdateTerminalControls();
             SearchButton.IsEnabled = hasColumn && !IsTransferring;
             UpdateGitFolder(active?.Path);
             var needed = navigationRequests.Select(request => request.Path).ToHashSet(LocalPaths.Comparer);

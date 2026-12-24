@@ -81,7 +81,8 @@ public sealed partial class BrowserPane
 
     private async void FileKeyDown(object sender, KeyRoutedEventArgs args)
     {
-        if (args.Handled || updating || IsTransferring || IsGitInput(args.OriginalSource) || IsRecycleInput(args.OriginalSource))
+        if (args.Handled || updating || IsTransferring || IsGitInput(args.OriginalSource) || IsRecycleInput(args.OriginalSource) ||
+            IsWithin(args.OriginalSource, TerminalPanel) || IsWithin(args.OriginalSource, PreviewText))
         {
             return;
         }

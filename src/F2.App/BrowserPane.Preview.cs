@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Graphics.Imaging;
 using Windows.Media.Core;
@@ -32,12 +33,49 @@ public sealed partial class BrowserPane
     private CancellationTokenSource? previewWork;
     private string? previewPath;
     private int previewWheelDelta;
+    private ScrollViewer? previewTextScroll;
+    private double previewTextOffset;
 
-    private static bool IsPreviewable(BrowserEntry entry)
+    // Media and text share one preview sequence, in folder list order.
+    private static bool IsPreviewable(BrowserEntry entry) =>
+        !entry.IsFolder && !entry.IsLink && PreviewFiles.IsPreviewable(entry.Name);
+
+    private static bool IsTextPreview(string path) =>
+        PreviewFiles.Classify(Path.GetFileName(path)) == PreviewKind.Text;
+
+    internal void InitPreview()
     {
-        if (entry.IsFolder || entry.IsLink) return false;
-        string extension = Path.GetExtension(entry.Name);
-        return MarkdownMedia.ImageExtensions.Contains(extension) || MarkdownMedia.VideoExtensions.Contains(extension) || MarkdownMedia.AudioExtensions.Contains(extension);
+        // handledEventsToo: the read-only text box scrolls itself on wheel and
+        // marks the event handled, but wheel over the card must still cycle
+        // files exactly as it does over images.
+        PreviewCard.AddHandler(PointerWheelChangedEvent,
+            new PointerEventHandler(BrowseMediaWithWheel), handledEventsToo: true);
+        PreviewText.AddHandler(DoubleTappedEvent,
+            new DoubleTappedEventHandler(OpenPreviewTextInEditor), handledEventsToo: true);
+        // Remember where the text was scrolled to before a wheel gesture, so
+        // the text box's own wheel scrolling can be undone after cycling.
+        PreviewText.PointerMoved += (_, _) => CapturePreviewTextOffset();
+        PreviewText.KeyUp += (_, _) => CapturePreviewTextOffset();
+    }
+
+    private void CapturePreviewTextOffset()
+    {
+        previewTextScroll ??= FindDescendant<ScrollViewer>(PreviewText);
+        if (previewTextScroll is not null)
+        {
+            previewTextOffset = previewTextScroll.VerticalOffset;
+        }
+    }
+
+    private static T? FindDescendant<T>(DependencyObject root) where T : DependencyObject
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match) return match;
+            if (FindDescendant<T>(child) is { } nested) return nested;
+        }
+        return null;
     }
 
     private void UpdateImagePreview(ColumnNavigation? active)
@@ -72,10 +110,26 @@ public sealed partial class BrowserPane
         if (previewPath is { } path) await LaunchAsync(path, ShowAppPicker);
     }
 
+    private void OpenPreviewInEditor(object sender, RoutedEventArgs args)
+    {
+        if (previewPath is { } path) OpenDocument?.Invoke(path);
+    }
+
+    private void OpenPreviewTextInEditor(object sender, DoubleTappedRoutedEventArgs args)
+    {
+        if (stopped || previewPath is not { } path || !IsTextPreview(path)) return;
+        args.Handled = true;
+        OpenDocument?.Invoke(path);
+    }
+
     private void PreviewContextRequested(UIElement sender, ContextRequestedEventArgs args)
     {
         if (previewPath is not { } path) return;
         var menu = new MenuFlyout();
+        if (IsTextPreview(path))
+        {
+            menu.Items.Add(FileCommand("Open in editor", "\uE70F", "", () => OpenDocument?.Invoke(path)));
+        }
         menu.Items.Add(FileCommand("Open with…", "\uE8E5", "", async () => await LaunchAsync(path, ShowAppPicker)));
         menu.Items.Add(FileCommand("Open in default app", "\uE8A7", "", async () => await OpenDefaultAsync(path)));
         if (args.TryGetPosition(PreviewCard, out var point))
@@ -90,6 +144,30 @@ public sealed partial class BrowserPane
     }
 
     private void BrowseMediaWithWheel(object sender, PointerRoutedEventArgs args)
+    {
+        bool overText = IsWithin(args.OriginalSource, PreviewText);
+        if (args.Handled && !overText)
+        {
+            return;
+        }
+        string? pathBefore = previewPath;
+        double offsetBefore = previewTextOffset;
+        BrowseMediaWithWheelCore(args);
+        if (overText)
+        {
+            // The text box already scrolled itself; the wheel means "next
+            // file", so put the text back (top for a new file).
+            double offset = StringComparer.Ordinal.Equals(pathBefore, previewPath) ? offsetBefore : 0;
+            previewTextOffset = offset;
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                previewTextScroll ??= FindDescendant<ScrollViewer>(PreviewText);
+                previewTextScroll?.ChangeView(null, offset, null, disableAnimation: true);
+            });
+        }
+    }
+
+    private void BrowseMediaWithWheelCore(PointerRoutedEventArgs args)
     {
         var wheel = args.GetCurrentPoint(PreviewCard).Properties;
         if (wheel.IsHorizontalMouseWheel || wheel.MouseWheelDelta == 0 || IsTransferring ||
@@ -122,20 +200,14 @@ public sealed partial class BrowserPane
         }
 
         string? parent = Path.GetDirectoryName(path);
-        BrowserRow? target = null;
-        for (int i = current + direction; i >= 0 && i < column.Rows.Count; i += direction)
-        {
-            BrowserRow row = column.Rows[i];
-            if (IsPreviewable(row.Entry) &&
-                LocalPaths.Comparer.Equals(Path.GetDirectoryName(row.Entry.Path), parent))
-            {
-                target = row;
-                if (--steps == 0)
-                {
-                    break;
-                }
-            }
-        }
+        // One mixed sequence: images, video, audio and text in list order.
+        // Entries that must be skipped get a blank name, which never classifies.
+        string[] names = column.Rows.Select(row =>
+            IsPreviewable(row.Entry) &&
+            LocalPaths.Comparer.Equals(Path.GetDirectoryName(row.Entry.Path), parent)
+                ? row.Entry.Name : "").ToArray();
+        int targetIndex = PreviewFiles.Step(names, current, direction, steps);
+        BrowserRow? target = targetIndex >= 0 ? column.Rows[targetIndex] : null;
         if (target is not null)
         {
             SelectOnly(column, target);
@@ -324,6 +396,9 @@ public sealed partial class BrowserPane
         PreviewImage.Source = null;
         previewDragFile = null;
         StopPreviewMedia();
+        PreviewText.Visibility = Visibility.Collapsed;
+        PreviewText.Text = "";
+        PreviewOpenEditor.Visibility = Visibility.Collapsed;
         PreviewSize.Text = "";
         if (path is null)
         {
@@ -336,6 +411,7 @@ public sealed partial class BrowserPane
         PreviewName.Text = name;
         ToolTipService.SetToolTip(PreviewName, name);
         AutomationProperties.SetName(PreviewImage, $"Image preview for {name}");
+        AutomationProperties.SetName(PreviewText, $"Text preview for {name}");
         PreviewState.Text = "Loading preview…";
         PreviewCard.Visibility = Visibility.Visible;
         using var work = new CancellationTokenSource();
@@ -359,6 +435,21 @@ public sealed partial class BrowserPane
             if (audio || MarkdownMedia.VideoExtensions.Contains(extension))
             {
                 StartPreviewMedia(file, audio, size);
+                return;
+            }
+            if (IsTextPreview(path))
+            {
+                (string text, bool truncated) = await Task.Run(() => ReadTextPreview(path), work.Token);
+                work.Token.ThrowIfCancellationRequested();
+                PreviewText.Text = text;
+                previewTextOffset = 0;
+                PreviewText.Visibility = Visibility.Visible;
+                PreviewOpenEditor.Visibility = Visibility.Visible;
+                PreviewState.Text = "";
+                string format = extension.TrimStart('.').ToUpperInvariant();
+                PreviewSize.Text = truncated
+                    ? $"{format} · {size} · first {MediaDisplay.FileSize(TextPreview.MaximumBytes)} shown"
+                    : $"{format} · {size}";
                 return;
             }
 
@@ -416,11 +507,15 @@ public sealed partial class BrowserPane
         catch (OperationCanceledException) when (work.IsCancellationRequested)
         {
         }
-        catch (Exception error) when (IsFileError(error) || error is COMException or InvalidOperationException)
+        catch (Exception error) when (IsFileError(error) || error is COMException or InvalidOperationException or InvalidDataException)
         {
             if (!work.IsCancellationRequested)
             {
                 PreviewState.Text = "Preview unavailable";
+                if (IsTextPreview(path))
+                {
+                    PreviewOpenEditor.Visibility = Visibility.Visible;
+                }
             }
         }
         finally
@@ -430,5 +525,16 @@ public sealed partial class BrowserPane
                 previewWork = null;
             }
         }
+    }
+
+    private static (string Text, bool Truncated) ReadTextPreview(string path)
+    {
+        LocalPaths.RequireOrdinaryPath(path);
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read,
+            FileShare.Read | FileShare.Delete, bufferSize: 4096, FileOptions.SequentialScan);
+        bool truncated = file.Length > TextPreview.MaximumBytes;
+        byte[] bytes = new byte[(int)Math.Min(file.Length, TextPreview.MaximumBytes)];
+        file.ReadExactly(bytes);
+        return (TextPreview.Decode(bytes, truncated), truncated);
     }
 }

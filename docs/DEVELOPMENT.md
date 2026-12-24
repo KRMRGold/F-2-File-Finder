@@ -29,7 +29,7 @@ These are stage-specific supporting modules, not additional workflow versions or
 
 ### Current state
 
-- **Application candidate 0.31.1** targets Windows 11 x64. The unsigned local setup upgraded 0.31.0 to 0.31.1. The last full installation test was for 0.18.0.
+- **Application candidate 0.32.0** targets Windows 11 x64. It adds .md/.markdown/.txt to the media viewer's mixed wheel sequence and a piped terminal panel (Git Bash primary, PowerShell fallback) beside Git, built for background dev servers. The last full installation test was for 0.18.0.
 - Each column has an inline tree, independent history, and an Up button. The workspace uses shared selection and cancellable reads to populate virtualized WinUI lists.
 - The browser supports local drive paths. Folder links are labeled and can be activated explicitly to open their resolved target as a new browsing root. To edit a linked file, browse to the original.
 - The editor supports multiple buffers and UTF-8 with or without BOM. It wraps lines to fit the resizable pane and prompts before closing a buffer with unsaved changes. Existing LF or CRLF is preserved. Mixed line endings, binary content, and files over the provisional 1 MiB limit are declined. Files without existing line breaks use LF when edited. A save compares Windows file identity and a content fingerprint and stages a same-directory replacement. A concurrent rename in the interval between the final check and replacement remains a limitation.
@@ -82,6 +82,11 @@ dotnet run --project .\tests\F2.Checks\F2.Checks.csproj
 ~~~
 
 For everyday operation, see the [usage guide](USAGE.md).
+
+### Verification for 0.32.0
+
+- **NOT RUN on Windows.** This candidate was written by Muse on a Linux machine, where the WinUI app cannot build or run and no .NET SDK was available for the core checks. The changed XAML/C# was compile-read by hand (names, handlers, signatures, usings, nullable flow) and new core checks cover the mixed preview sequence, text decoding, ANSI stripping, the terminal log/sentinel, localhost detection, and shell candidates, but none of it has executed yet.
+- Needs Alex's Windows pass: `dotnet build .\src\F2.App\F2.App.csproj`, `dotnet run --project .\tests\F2.Checks\F2.Checks.csproj`, then in the app scroll a folder mixing mp3/md/png/txt/mp4 in both directions, double-click a text preview into the editor, and run SoundThing's `npm run dev` in the terminal: hide the panel, open localhost, Stop and confirm the port frees, Restart, switch to PowerShell, and close F-2 with the server running to see the prompt.
 
 ### Verification for 0.31.1
 

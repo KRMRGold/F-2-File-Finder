@@ -8,7 +8,7 @@
 >
 > **Development workflow:** Development State Machine Workflow, initially adopted at **v1.9.2**
 >
-> **Implementation status:** WinUI prototype candidate 0.31.1. See the [development record](DEVELOPMENT.md) for build and verification results.
+> **Implementation status:** WinUI prototype candidate 0.32.0. See the [development record](DEVELOPMENT.md) for build and verification results.
 
 
 ## 1. Purpose
@@ -90,7 +90,8 @@ Current file-browser features include:
 - Rename, create, copy, move, and delete local files and folders; restore deleted items from the Windows Recycle Bin and undo or redo supported operations in the current session.
 - Search the active folder and its subfolders by name, pin favorite locations, and restore the previous column session.
 - Automatic updates to open and expanded folders and active search results when files change.
-- In-app previews for images, animated GIFs, audio, and video. Playback starts on request by default. The media viewer remembers Autoplay and Loop independently. Supported formats depend on Windows codecs.
+- In-app previews for images, animated GIFs, audio, video, and Markdown/text files in one mixed wheel sequence. Playback starts on request by default. The media viewer remembers Autoplay and Loop independently. Supported formats depend on Windows codecs.
+- A hidden piped terminal panel (Git Bash or PowerShell sessions) beside Git, built for background dev servers rather than full-screen terminal programs; hiding it never stops a session.
 - An integrated text editor with Markdown preview and multiple document buffers, and a Git workspace (usage details in [development record](DEVELOPMENT.md)).
 
 Previewing an item must not execute it or open another application. Opening externally remains an explicit action. Long names, inaccessible folders, removed items, and large directories must be handled without losing valid browsing context.
@@ -123,7 +124,7 @@ Core horizontal navigation, file operations, editing, previews, search, favorite
 - Named workspaces or saved sessions beyond existing automatic restoration, and customizable keyboard shortcuts.
 - Additional previews, thumbnails, metadata panels, search filters, and custom file icons.
 - Remote filesystems, cloud-provider integration and native shell context menu integration.
-- Broader text-format support, syntax highlighting, language servers, terminal integration beyond launching an external shell, and plugin systems.
+- Broader text-format support, syntax highlighting, language servers, a full terminal emulator (ConPTY) if the piped panel proves limiting, and plugin systems.
 
 Keep additions focused on the existing direct browsing and editing experience.
 

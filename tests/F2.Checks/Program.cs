@@ -280,6 +280,103 @@ try
         MediaDisplay.FileSize(1536) == "1.5 KB" && MediaDisplay.FileSize(1048576) == "1 MB" &&
         MediaDisplay.FileSize(4294967296L) == "4 GB", "Media file sizes cover bytes through large videos");
 
+    // The preview wheel is one mixed sequence: media and text together, in
+    // folder list order, skipping anything not previewable.
+    string[] mixed = ["song.mp3", "notes.md", "cover.png", "readme.txt", "clip.mp4", "archive.zip", "guide.markdown"];
+    Check(PreviewFiles.Classify("notes.MD") == PreviewKind.Text &&
+          PreviewFiles.Classify("guide.markdown") == PreviewKind.Text &&
+          PreviewFiles.Classify("readme.txt") == PreviewKind.Text &&
+          PreviewFiles.Classify("song.mp3") == PreviewKind.Audio &&
+          PreviewFiles.Classify("cover.png") == PreviewKind.Image &&
+          PreviewFiles.Classify("clip.mp4") == PreviewKind.Video &&
+          PreviewFiles.Classify("archive.zip") is null &&
+          PreviewFiles.Classify("folder.md") == PreviewKind.Text,
+        "Preview classification mixes text with images, audio and video");
+    List<int> forward = [];
+    int atForward = 0;
+    while (PreviewFiles.Step(mixed, atForward, 1, 1) is int nextForward && nextForward >= 0)
+    {
+        forward.Add(nextForward);
+        atForward = nextForward;
+    }
+    Check(forward.SequenceEqual([1, 2, 3, 4, 6]),
+        "Wheel forward goes song.mp3, notes.md, cover.png, readme.txt, clip.mp4, guide.markdown, skipping the zip");
+    List<int> backward = [];
+    int atBackward = 6;
+    while (PreviewFiles.Step(mixed, atBackward, -1, 1) is int nextBackward && nextBackward >= 0)
+    {
+        backward.Add(nextBackward);
+        atBackward = nextBackward;
+    }
+    Check(backward.SequenceEqual([4, 3, 2, 1, 0]),
+        "Wheel backward walks the same mixed sequence in reverse");
+    Check(PreviewFiles.Step(mixed, 6, 1, 1) == -1 && PreviewFiles.Step(mixed, 0, -1, 1) == -1 &&
+          PreviewFiles.Step(mixed, 0, 1, 3) == 3 && PreviewFiles.Step(mixed, 0, 1, 99) == 6 &&
+          PreviewFiles.Step(["a.zip", "", "b.md"], 0, 1, 1) == 2,
+        "Preview stepping stops at the ends, counts notches and skips blanked entries");
+
+    Check(TextPreview.Decode(Encoding.UTF8.GetBytes("one\ntwo\r\nthree"), truncated: false) ==
+          "one\r\ntwo\r\nthree", "Text preview normalizes line endings for display");
+    Check(TextPreview.Decode([0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes("bom")], truncated: false) == "bom",
+        "Text preview strips a UTF-8 BOM");
+    byte[] splitCharacter = [.. Encoding.UTF8.GetBytes("caf"), 0xC3];
+    Check(TextPreview.Decode(splitCharacter, truncated: true) == "caf",
+        "Text preview drops a character split by the preview cap");
+    Expect<InvalidDataException>(() => TextPreview.Decode(splitCharacter, truncated: false),
+        "Text preview rejects invalid UTF-8 when not truncated");
+    Expect<InvalidDataException>(() => TextPreview.Decode([0x61, 0, 0x62], truncated: false),
+        "Text preview rejects binary control characters");
+    Expect<InvalidDataException>(() =>
+        TextPreview.Decode([.. Encoding.UTF8.GetBytes("ok"), 0xFF, 0xFF, 0xFF, 0xFF, 0xFF], truncated: true),
+        "Text preview does not trim its way past real binary content");
+
+    Check(TerminalText.StripAnsi("\u001b[32mready\u001b[0m in \u001b[1m333 ms\u001b[22m") == "ready in 333 ms" &&
+          TerminalText.StripAnsi("\u001b]0;window title\aoutput") == "output" &&
+          TerminalText.StripAnsi("plain") == "plain",
+        "Terminal output strips color and title escape sequences");
+    Check(TerminalText.FindLocalhostUrl("  Local:   http://localhost:5173/") == "http://localhost:5173/" &&
+          TerminalText.FindLocalhostUrl("ready at http://127.0.0.1:8080/app.") == "http://127.0.0.1:8080/app" &&
+          TerminalText.FindLocalhostUrl("see https://example.org:5173/ and http://localhost") == "http://localhost" &&
+          TerminalText.FindLocalhostUrl("no server here") is null,
+        "Terminal finds localhost URLs and ignores remote ones");
+    Check(TerminalShells.Candidates(TerminalShellKind.GitBash, "PF", "PF86", "Local", "System32")
+              .Select(path => path.Replace('\\', '/')).SequenceEqual(
+              ["PF/Git/usr/bin/bash.exe", "PF/Git/bin/bash.exe",
+               "PF86/Git/usr/bin/bash.exe", "PF86/Git/bin/bash.exe",
+               "Local/Programs/Git/usr/bin/bash.exe", "Local/Programs/Git/bin/bash.exe"]) &&
+          TerminalShells.Candidates(TerminalShellKind.PowerShell, "PF", "PF86", "Local", "System32")
+              .Select(path => path.Replace('\\', '/')).SequenceEqual(
+              ["System32/WindowsPowerShell/v1.0/powershell.exe"]),
+        "Terminal shell candidates prefer Git Bash usr/bin and built-in PowerShell");
+
+    const string marker = "\u001fF2PROMPT-test\u001f";
+    var terminalLog = new TerminalLog(marker);
+    Check(terminalLog.Append("bash: cannot set terminal process group (-1): Inappropriate ioctl for device\n" +
+                             "bash: no job control in this shell\n").Count == 0 &&
+          terminalLog.Text == "", "Terminal log hides bash job-control warnings from piped stdin");
+    var prompts = terminalLog.Append($"\u001b[32mVITE ready\u001b[0m\n  Local: http://localhost:5173/\n{marker}C:\\Projects\\SoundThing{marker}\n");
+    Check(prompts.SequenceEqual(["C:\\Projects\\SoundThing"]) &&
+          terminalLog.Text == "VITE ready\n  Local: http://localhost:5173/\n",
+        "Terminal log strips ANSI, removes the prompt sentinel and reports the working directory");
+    terminalLog.Append("building 10%\rbuilding 90%\rbuilding done\n");
+    Check(terminalLog.Text.EndsWith("building done\n", StringComparison.Ordinal) &&
+          !terminalLog.Text.Contains("10%", StringComparison.Ordinal),
+        "Terminal log collapses carriage-return progress lines");
+    terminalLog.Append("split escape \u001b[3");
+    terminalLog.Append("2mgreen\u001b[0m\n");
+    Check(terminalLog.Text.EndsWith("split escape green\n", StringComparison.Ordinal),
+        "Terminal log handles escape sequences split across chunks");
+    var glued = new TerminalLog(marker);
+    Check(glued.Append($"done{marker}C:\\work{marker}\n").SequenceEqual(["C:\\work"]) &&
+          glued.Text == "done\n", "Terminal log keeps output that shares the sentinel line");
+    var capped = new TerminalLog(marker);
+    capped.Append(new string('x', TerminalLog.MaximumCharacters + 5000) + "\nlast line\n");
+    Check(capped.Length <= TerminalLog.MaximumCharacters &&
+          capped.Text.EndsWith("last line\n", StringComparison.Ordinal),
+        "Terminal log caps scrollback from the top");
+    capped.TruncateTo(4);
+    Check(capped.Text == "xxxx", "Terminal log truncates back to a startup mark");
+
     string markdown = Path.Combine(root, "README.md");
     var clip = MarkdownMedia.Resolve(markdown, "media/short%20clip.MP4#intro");
     Check(clip is { Kind: MediaKind.Video, Remote: null } &&
