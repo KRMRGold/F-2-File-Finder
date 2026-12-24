@@ -13,6 +13,7 @@ public sealed partial class BrowserPane
     private FileDrag? fileDrag;
     private FolderDrop? folderDrop;
     private bool suppressTap;
+    private DateTimeOffset lastMediaClick;
 
     private void WireFileDrag()
     {
@@ -164,6 +165,19 @@ public sealed partial class BrowserPane
         FinishDrag();
         if (!dragged)
         {
+            // A press-release on the media surface without moving is a
+            // click: play/pause. Moving past the drag threshold copies the
+            // file instead, so the two never fight. The second click of a
+            // double-click (which opens the file) does not toggle again.
+            if (drag.CopyOnly)
+            {
+                var now = DateTimeOffset.UtcNow;
+                if (now - lastMediaClick > TimeSpan.FromMilliseconds(400))
+                {
+                    TogglePreviewPlayback(this, new RoutedEventArgs());
+                }
+                lastMediaClick = now;
+            }
             return;
         }
 

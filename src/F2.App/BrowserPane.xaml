@@ -285,7 +285,7 @@
                                             IsHitTestVisible="False" />
                         <Grid x:Name="MediaDragSurface" Background="Transparent" Visibility="{Binding Visibility, ElementName=PreviewMedia}"
                               DoubleTapped="OpenPreviewDefault"
-                              ToolTipService.ToolTip="Double-click to open. Drag to copy the original file." />
+                              ToolTipService.ToolTip="Click to play or pause. Double-click to open. Drag to copy the original file." />
                         <!-- The text page IS the editor area: styled like the
                              editor pane (same font, size, surface, wrap) and
                              editable in place, between narrow black side
