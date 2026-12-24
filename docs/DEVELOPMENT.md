@@ -29,7 +29,7 @@ These are stage-specific supporting modules, not additional workflow versions or
 
 ### Current state
 
-- **Application candidate 0.33.1** targets Windows 11 x64. The preview card's text page is now the inline editor area for all text/code files (wider page, Save button, unsaved buffers kept per file), the editor pane remains for tabs/Markdown preview/Git conflicts, and the terminal + button gained a chevron menu for new Git Bash/PowerShell tabs. The last full installation test was for 0.18.0.
+- **Application candidate 0.33.2** targets Windows 11 x64. The preview card's text page is now the inline editor area for all text/code files (wider page, Save button, unsaved buffers kept per file), the editor pane remains for tabs/Markdown preview/Git conflicts, and the terminal + button gained a chevron menu for new Git Bash/PowerShell tabs. The last full installation test was for 0.18.0.
 - Each column has an inline tree, independent history, and an Up button. The workspace uses shared selection and cancellable reads to populate virtualized WinUI lists.
 - The browser supports local drive paths. Folder links are labeled and can be activated explicitly to open their resolved target as a new browsing root. To edit a linked file, browse to the original.
 - The editor supports multiple buffers and UTF-8 with or without BOM. It wraps lines to fit the resizable pane and prompts before closing a buffer with unsaved changes. Existing LF or CRLF is preserved. Mixed line endings, binary content, and files over the provisional 1 MiB limit are declined. Files without existing line breaks use LF when edited. A save compares Windows file identity and a content fingerprint and stages a same-directory replacement. A concurrent rename in the interval between the final check and replacement remains a limitation.
@@ -83,10 +83,10 @@ dotnet run --project .\tests\F2.Checks\F2.Checks.csproj
 
 For everyday operation, see the [usage guide](USAGE.md).
 
-### Verification for 0.33.1
+### Verification for 0.33.2
 
 - Written by Muse on a Linux machine, where the WinUI app cannot build or run and no .NET SDK was available for the core checks. Alex built and ran 0.32.2 and asked for the text area to be wider with less black space, to be the editor area itself (edit directly, with a Save button) for all text, and for an easier way to get a PowerShell terminal tab.
-- 0.33.1 applies that (44px black side strips, inline editing backed by the same TextDocument as the editor pane, per-file unsaved buffers, read-only fallback for binary/oversized/mixed-ending files and for files open in an editor tab, terminal + chevron menu) and has not been built on Windows yet. Needs Alex's pass: `dotnet build ./src/F2.App/F2.App.csproj` and `dotnet run --project ./tests/F2.Checks/F2.Checks.csproj` (forward slashes in Git Bash), then edit a .md and a code file inline, wheel away and back with unsaved changes, Save with the button and with Ctrl+S, close F-2 with unsaved inline edits and see the prompt, confirm a conflicted file still opens the resolve editor, and use the terminal + menu to open a PowerShell tab while a Git Bash dev server is running.
+- 0.33.2 applies that (44px black side strips, inline editing backed by the same TextDocument as the editor pane, per-file unsaved buffers, read-only fallback for binary/oversized/mixed-ending files and for files open in an editor tab, terminal + chevron menu) and has not been built on Windows yet. Needs Alex's pass: `dotnet build ./src/F2.App/F2.App.csproj` and `dotnet run --project ./tests/F2.Checks/F2.Checks.csproj` (forward slashes in Git Bash), then edit a .md and a code file inline, wheel away and back with unsaved changes, Save with the button and with Ctrl+S, close F-2 with unsaved inline edits and see the prompt, confirm a conflicted file still opens the resolve editor, and use the terminal + menu to open a PowerShell tab while a Git Bash dev server is running.
 
 ### Verification for 0.31.1
 
