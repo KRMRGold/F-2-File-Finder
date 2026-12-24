@@ -447,8 +447,11 @@ public sealed partial class BrowserPane
         {
             await NavigateAsync(column, entry.Path, mode: FolderOpenMode.Adjacent);
         }
-        else if (Path.GetExtension(entry.Name).Equals(".exe", StringComparison.OrdinalIgnoreCase))
+        else if (Path.GetExtension(entry.Name).Equals(".exe", StringComparison.OrdinalIgnoreCase) ||
+                 Path.GetExtension(entry.Name).Equals(".pdf", StringComparison.OrdinalIgnoreCase))
         {
+            // PDFs preview in the card; opening one means the default app,
+            // not the text editor.
             await OpenDefaultAsync(entry.Path);
         }
         else

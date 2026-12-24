@@ -152,6 +152,7 @@ public sealed partial class BrowserPane : UserControl
         searchWork?.Cancel();
         StopFolderWatching();
         previewWork?.Cancel();
+        ReleasePdfPreview();
         StopPreviewMedia();
         CloseTerminalWindowForShutdown();
         StopTerminalSessions();

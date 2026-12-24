@@ -289,6 +289,7 @@ try
           PreviewFiles.Classify("song.mp3") == PreviewKind.Audio &&
           PreviewFiles.Classify("cover.png") == PreviewKind.Image &&
           PreviewFiles.Classify("clip.mp4") == PreviewKind.Video &&
+          PreviewFiles.Classify("manual.PDF") == PreviewKind.Pdf &&
           PreviewFiles.Classify("archive.zip") is null &&
           PreviewFiles.Classify("folder.md") == PreviewKind.Text,
         "Preview classification mixes text with images, audio and video");
@@ -334,6 +335,10 @@ try
           PreviewFiles.Step(mixed, 0, 1, 3) == 3 && PreviewFiles.Step(mixed, 0, 1, 99) == 6 &&
           PreviewFiles.Step(["a.zip", "", "b.md"], 0, 1, 1) == 2,
         "Preview stepping stops at the ends, counts notches and skips blanked entries");
+    Check(PreviewFiles.Step(["a.png", "b.pdf", "c.md"], 0, 1, 1) == 1 &&
+          PreviewFiles.Step(["a.png", "b.pdf", "c.md"], 1, 1, 1) == 2 &&
+          PreviewFiles.Step(["a.png", "b.pdf", "c.md"], 2, -1, 1) == 1,
+        "PDFs sit in the same mixed wheel sequence as media and text");
 
     Check(TextPreview.Decode(Encoding.UTF8.GetBytes("one\ntwo\r\nthree"), truncated: false) ==
           "one\r\ntwo\r\nthree", "Text preview normalizes line endings for display");

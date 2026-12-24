@@ -2,10 +2,10 @@ using System.Text;
 
 namespace F2.Core;
 
-public enum PreviewKind { Image, Video, Audio, Text }
+public enum PreviewKind { Image, Video, Audio, Text, Pdf }
 
 /// <summary>
-/// Which files the browser preview card can show. Media and text share one
+/// Which files the browser preview card can show. Media, text and PDF share one
 /// wheel sequence in folder list order; anything else is skipped.
 /// </summary>
 public static class PreviewFiles
@@ -44,6 +44,7 @@ public static class PreviewFiles
         if (MarkdownMedia.ImageExtensions.Contains(extension)) return PreviewKind.Image;
         if (MarkdownMedia.VideoExtensions.Contains(extension)) return PreviewKind.Video;
         if (MarkdownMedia.AudioExtensions.Contains(extension)) return PreviewKind.Audio;
+        if (extension.Equals(".pdf", StringComparison.OrdinalIgnoreCase)) return PreviewKind.Pdf;
         if (TextExtensions.Contains(extension) || IsTextName(name))
         {
             return PreviewKind.Text;

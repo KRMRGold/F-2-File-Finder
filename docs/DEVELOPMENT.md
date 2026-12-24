@@ -29,7 +29,7 @@ These are stage-specific supporting modules, not additional workflow versions or
 
 ### Current state
 
-- **Application candidate 0.34.0** targets Windows 11 x64. The preview card's text page is now the inline editor area for all text/code files (wider page, Save button, unsaved buffers kept per file), the editor pane remains for tabs/Markdown preview/Git conflicts, and the terminal + button gained a chevron menu for new Git Bash/PowerShell tabs, middle-click closes columns/tabs, workspaces save column layouts, and the terminal can pop out into its own window. The last full installation test was for 0.18.0.
+- **Application candidate 0.35.0** targets Windows 11 x64. The preview card's text page is now the inline editor area for all text/code files (wider page, Save button, unsaved buffers kept per file), the editor pane remains for tabs/Markdown preview/Git conflicts, and the terminal + button gained a chevron menu for new Git Bash/PowerShell tabs, middle-click closes columns/tabs, workspaces save column layouts, and the terminal can pop out into its own window. The last full installation test was for 0.18.0.
 - Each column has an inline tree, independent history, and an Up button. The workspace uses shared selection and cancellable reads to populate virtualized WinUI lists.
 - The browser supports local drive paths. Folder links are labeled and can be activated explicitly to open their resolved target as a new browsing root. To edit a linked file, browse to the original.
 - The editor supports multiple buffers and UTF-8 with or without BOM. It wraps lines to fit the resizable pane and prompts before closing a buffer with unsaved changes. Existing LF or CRLF is preserved. Mixed line endings, binary content, and files over the provisional 1 MiB limit are declined. Files without existing line breaks use LF when edited. A save compares Windows file identity and a content fingerprint and stages a same-directory replacement. A concurrent rename in the interval between the final check and replacement remains a limitation.
@@ -82,6 +82,11 @@ dotnet run --project .\tests\F2.Checks\F2.Checks.csproj
 ~~~
 
 For everyday operation, see the [usage guide](USAGE.md).
+
+### Verification for 0.35.0
+
+- Written by Muse on a Linux machine, where the WinUI app cannot build or run and no .NET SDK was available for the core checks. Alex asked on 2026-12-24 whether the viewer could open PDFs (it could not) and approved adding PDF preview to the mixed wheel sequence.
+- 0.35.0 renders PDF pages in the preview card with the built-in Windows.Data.Pdf API (no new dependency): page in the black frame, Page x / y with previous/next buttons, wheel over the page flips pages and stops at the ends, wheel on the black sides/details cycles files, double-click opens the default PDF app (including from a column, which no longer tries the text editor first), and password-protected/corrupt/zero-page/over-256 MB PDFs show a note in the card. It has not been built on Windows yet. Needs Alex's pass: `dotnet build ./src/F2.App/F2.App.csproj` and `dotnet run --project ./tests/F2.Checks/F2.Checks.csproj` (forward slashes in Git Bash), then select a multi-page PDF, wheel over the page vs the black sides, flip with the buttons, try a password-protected and a corrupt PDF, double-click into the default app, and wheel through a mixed folder containing a PDF.
 
 ### Verification for 0.34.0
 

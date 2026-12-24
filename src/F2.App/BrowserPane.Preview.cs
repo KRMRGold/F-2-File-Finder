@@ -7,10 +7,12 @@ using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media.Imaging;
+using Windows.Data.Pdf;
 using Windows.Graphics.Imaging;
 using Windows.Media.Core;
 using Windows.Media.Playback;
 using Windows.Storage;
+using Windows.Storage.Streams;
 
 namespace F2.App;
 
@@ -42,6 +44,18 @@ public sealed partial class BrowserPane
     private bool inlineSaving;
     private bool settingInlineText;
     private string? inlineNote;
+
+    // The loaded PDF while it is selected; released when selection moves on.
+    // Page flips render one page at a time under their own cancellation so
+    // fast wheeling never shows a stale page.
+    private PdfDocument? pdfDocument;
+    private string pdfSize = "";
+    private int pdfPageIndex;
+    private int pdfPageCount;
+    private double pdfPageAspect = 1;
+    private int pdfWheelDelta;
+    private CancellationTokenSource? pdfRenderWork;
+    private int pdfRenderGeneration;
 
     /// <summary>Set by MainWindow: is this file open in an editor tab?</summary>
     internal Func<string, bool>? IsOpenInEditorTab { get; set; }
@@ -106,6 +120,27 @@ public sealed partial class BrowserPane
         PreviewCard.AddHandler(PointerWheelChangedEvent,
             new PointerEventHandler(BrowseMediaWithWheel), handledEventsToo: true);
         PreviewText.TextChanged += PreviewTextChanged;
+        // PageUp/PageDown flip PDF pages only while focus is inside the
+        // card (e.g. on the page buttons); columns/editor keep their keys.
+        PreviewCard.KeyDown += PreviewCardKeyDown;
+    }
+
+    private void PreviewCardKeyDown(object sender, KeyRoutedEventArgs args)
+    {
+        if (pdfDocument is null)
+        {
+            return;
+        }
+        if (args.Key == Windows.System.VirtualKey.PageDown)
+        {
+            args.Handled = true;
+            FlipPdfPage(1);
+        }
+        else if (args.Key == Windows.System.VirtualKey.PageUp)
+        {
+            args.Handled = true;
+            FlipPdfPage(-1);
+        }
     }
 
     private void PreviewTextChanged(object sender, TextChangedEventArgs args)
@@ -255,14 +290,70 @@ public sealed partial class BrowserPane
     private void BrowseMediaWithWheel(object sender, PointerRoutedEventArgs args)
     {
         // Wheel over the text page scrolls the text itself, exactly like
-        // the editor. Wheel anywhere else on the card (the black sides of
-        // the frame, the details) cycles files, unless another control
-        // (the volume slider) already used it.
+        // the editor; wheel over a PDF page flips its pages. Wheel anywhere
+        // else on the card (the black sides of the frame, the details)
+        // cycles files, unless another control (the volume slider) already
+        // used it.
         if (args.Handled || IsWithin(args.OriginalSource, PreviewText))
         {
             return;
         }
+        if (pdfDocument is not null && IsOverPdfPage(args))
+        {
+            var wheel = args.GetCurrentPoint(PreviewCard).Properties;
+            if (wheel.IsHorizontalMouseWheel || wheel.MouseWheelDelta == 0)
+            {
+                return;
+            }
+            // Consume the wheel even at the first/last page: flipping stops
+            // there instead of falling through to file cycling.
+            args.Handled = true;
+            const int wheelNotch = 120;
+            pdfWheelDelta += wheel.MouseWheelDelta;
+            int steps = Math.Abs(pdfWheelDelta / wheelNotch);
+            int direction = -Math.Sign(pdfWheelDelta);
+            pdfWheelDelta %= wheelNotch;
+            if (steps > 0)
+            {
+                FlipPdfPage(direction * steps);
+            }
+            return;
+        }
         BrowseMediaWithWheelCore(args);
+    }
+
+    // The page image fills the media area with Stretch=Uniform, so the
+    // rendered page is the centered aspect-fit rectangle inside it; the
+    // black around it is file-cycling territory, like the text frame.
+    private bool IsOverPdfPage(PointerRoutedEventArgs args)
+    {
+        if (PreviewImage.Source is null || pdfPageAspect <= 0)
+        {
+            return false;
+        }
+        double availWidth = PreviewImage.ActualWidth;
+        double availHeight = PreviewImage.ActualHeight;
+        if (availWidth <= 0 || availHeight <= 0)
+        {
+            return false;
+        }
+        double contentWidth = Math.Min(availWidth, availHeight * pdfPageAspect);
+        double contentHeight = contentWidth / pdfPageAspect;
+        Windows.Foundation.Point origin;
+        try
+        {
+            origin = PreviewImage.TransformToVisual(PreviewCard)
+                .TransformPoint(new Windows.Foundation.Point(0, 0));
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+        var point = args.GetCurrentPoint(PreviewCard).Position;
+        double left = origin.X + (availWidth - contentWidth) / 2;
+        double top = origin.Y + (availHeight - contentHeight) / 2;
+        return point.X >= left && point.X <= left + contentWidth &&
+               point.Y >= top && point.Y <= top + contentHeight;
     }
 
     private void BrowseMediaWithWheelCore(PointerRoutedEventArgs args)
@@ -479,7 +570,11 @@ public sealed partial class BrowserPane
         }
     }
 
-    private void ResetPreviewWheel(object sender, PointerRoutedEventArgs args) => previewWheelDelta = 0;
+    private void ResetPreviewWheel(object sender, PointerRoutedEventArgs args)
+    {
+        previewWheelDelta = 0;
+        pdfWheelDelta = 0;
+    }
 
     private void HideImagePreview(object sender, RoutedEventArgs args)
     {
@@ -507,6 +602,7 @@ public sealed partial class BrowserPane
         settingInlineText = true;
         try { PreviewText.Text = ""; }
         finally { settingInlineText = false; }
+        ReleasePdfPreview();
         PreviewSave.Visibility = Visibility.Collapsed;
         PreviewStatus.Text = "";
         PreviewSize.Text = "";
@@ -520,7 +616,12 @@ public sealed partial class BrowserPane
         string name = Path.GetFileName(path);
         PreviewName.Text = name;
         ToolTipService.SetToolTip(PreviewName, name);
-        AutomationProperties.SetName(PreviewImage, $"Image preview for {name}");
+        bool isPdf = PreviewFiles.Classify(name) == PreviewKind.Pdf;
+        AutomationProperties.SetName(PreviewImage,
+            isPdf ? $"PDF preview for {name}" : $"Image preview for {name}");
+        ToolTipService.SetToolTip(PreviewImage, isPdf
+            ? "Scroll over the page to flip pages; scroll on the black sides to browse files. Double-click to open in your PDF app. Drag to copy the original file."
+            : "Double-click to open. Drag to copy the original file.");
         AutomationProperties.SetName(PreviewText, $"Edit {name}");
         PreviewState.Text = "Loading preview…";
         PreviewCard.Visibility = Visibility.Visible;
@@ -550,6 +651,11 @@ public sealed partial class BrowserPane
             if (IsTextPreview(path))
             {
                 await LoadTextPreviewAsync(path, size, extension, work.Token);
+                return;
+            }
+            if (isPdf)
+            {
+                await LoadPdfPreviewAsync(path, file, bytes, size, work.Token);
                 return;
             }
 
@@ -724,5 +830,176 @@ public sealed partial class BrowserPane
         byte[] bytes = new byte[(int)Math.Min(file.Length, TextPreview.MaximumBytes)];
         file.ReadExactly(bytes);
         return (TextPreview.Decode(bytes, truncated), truncated);
+    }
+
+    // PDFs up to this size preview in the card; larger ones still open in
+    // the default app on double-click. Generous next to the text caps
+    // because the document is paged, not decoded whole.
+    private const long PdfMaximumBytes = 256L * 1024 * 1024;
+    private const int PdfWrongPassword = unchecked((int)0x8007052b);
+
+    private async Task LoadPdfPreviewAsync(string path, StorageFile file, long bytes,
+        string size, CancellationToken token)
+    {
+        PreviewSize.Text = $"PDF \u00b7 {size}";
+        if (bytes > PdfMaximumBytes)
+        {
+            PreviewState.Text =
+                $"PDF preview unavailable: larger than {MediaDisplay.FileSize(PdfMaximumBytes)}. Double-click to open it in your PDF app.";
+            return;
+        }
+
+        PdfDocument document;
+        try
+        {
+            document = await PdfDocument.LoadFromFileAsync(file).AsTask(token);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (COMException error) when (error.HResult == PdfWrongPassword)
+        {
+            PreviewState.Text =
+                "PDF preview unavailable: password-protected. Double-click to open it in your PDF app.";
+            return;
+        }
+        catch (Exception error) when (IsFileError(error) || error is COMException or InvalidOperationException)
+        {
+            PreviewState.Text =
+                "PDF preview unavailable: the file could not be read as a PDF. Double-click to open it in your PDF app.";
+            return;
+        }
+
+        if (token.IsCancellationRequested)
+        {
+            document.Dispose();
+            token.ThrowIfCancellationRequested();
+        }
+        if (document.PageCount == 0)
+        {
+            document.Dispose();
+            PreviewState.Text = "PDF preview unavailable: the document has no pages.";
+            return;
+        }
+
+        pdfDocument = document;
+        pdfSize = size;
+        pdfPageIndex = 0;
+        pdfPageCount = (int)document.PageCount;
+        pdfWheelDelta = 0;
+        PreviewPdfControls.Visibility = Visibility.Visible;
+        UpdatePdfDetails(path);
+        await RenderPdfPageAsync();
+    }
+
+    internal void ReleasePdfPreview()
+    {
+        pdfRenderWork?.Cancel();
+        pdfRenderWork = null;
+        pdfRenderGeneration++;
+        pdfDocument?.Dispose();
+        pdfDocument = null;
+        pdfPageIndex = 0;
+        pdfPageCount = 0;
+        pdfWheelDelta = 0;
+        PreviewPdfControls.Visibility = Visibility.Collapsed;
+    }
+
+    private void PreviousPdfPage(object sender, RoutedEventArgs args) => FlipPdfPage(-1);
+
+    private void NextPdfPage(object sender, RoutedEventArgs args) => FlipPdfPage(1);
+
+    private async void FlipPdfPage(int steps)
+    {
+        if (pdfDocument is null || steps == 0)
+        {
+            return;
+        }
+        int target = Math.Clamp(pdfPageIndex + steps, 0, pdfPageCount - 1);
+        if (target == pdfPageIndex)
+        {
+            return;
+        }
+        pdfPageIndex = target;
+        if (previewPath is { } path)
+        {
+            UpdatePdfDetails(path);
+        }
+        await RenderPdfPageAsync();
+    }
+
+    private void UpdatePdfDetails(string path)
+    {
+        string page = $"Page {pdfPageIndex + 1} / {pdfPageCount}";
+        PreviewSize.Text = $"PDF \u00b7 {pdfSize} \u00b7 {page}";
+        PreviewPdfPage.Text = page;
+        PreviewPdfPrevious.IsEnabled = pdfPageIndex > 0;
+        PreviewPdfNext.IsEnabled = pdfPageIndex < pdfPageCount - 1;
+        AutomationProperties.SetName(PreviewImage,
+            $"PDF preview for {Path.GetFileName(path)}, page {pdfPageIndex + 1} of {pdfPageCount}");
+    }
+
+    private async Task RenderPdfPageAsync()
+    {
+        if (pdfDocument is not { } document)
+        {
+            return;
+        }
+        pdfRenderWork?.Cancel();
+        using var work = new CancellationTokenSource();
+        pdfRenderWork = work;
+        int generation = ++pdfRenderGeneration;
+        int index = pdfPageIndex;
+        try
+        {
+            using PdfPage page = document.GetPage((uint)index);
+            pdfPageAspect = page.Size.Width > 0 && page.Size.Height > 0
+                ? page.Size.Width / page.Size.Height : 1;
+            // Render the long edge at 1600px so the page stays sharp when
+            // the card is dragged taller; no re-render on resize.
+            const double longEdge = 1600;
+            var options = new PdfPageRenderOptions
+            {
+                BackgroundColor = Windows.UI.Colors.White,
+                DestinationWidth = (uint)Math.Max(1, Math.Round(
+                    pdfPageAspect >= 1 ? longEdge : longEdge * pdfPageAspect)),
+                DestinationHeight = (uint)Math.Max(1, Math.Round(
+                    pdfPageAspect >= 1 ? longEdge / pdfPageAspect : longEdge)),
+            };
+            using var stream = new InMemoryRandomAccessStream();
+            await page.RenderToStreamAsync(stream, options).AsTask(work.Token);
+            work.Token.ThrowIfCancellationRequested();
+            stream.Seek(0);
+            BitmapDecoder decoder = await BitmapDecoder.CreateAsync(stream).AsTask(work.Token);
+            using SoftwareBitmap bitmap = await decoder.GetSoftwareBitmapAsync(
+                BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied)
+                .AsTask(work.Token);
+            var source = new SoftwareBitmapSource();
+            await source.SetBitmapAsync(bitmap).AsTask(work.Token);
+            if (generation == pdfRenderGeneration && pdfDocument == document &&
+                pdfPageIndex == index)
+            {
+                PreviewImage.Source = source;
+                PreviewState.Text = "";
+            }
+        }
+        catch (OperationCanceledException) when (work.IsCancellationRequested)
+        {
+        }
+        catch (Exception error) when (IsFileError(error) || error is COMException or InvalidOperationException)
+        {
+            if (generation == pdfRenderGeneration && pdfDocument == document)
+            {
+                PreviewState.Text = "PDF page could not be rendered. Double-click to open it in your PDF app.";
+            }
+        }
+        finally
+        {
+            if (pdfRenderWork == work)
+            {
+                pdfRenderWork = null;
+            }
+        }
     }
 }
