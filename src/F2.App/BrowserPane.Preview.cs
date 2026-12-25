@@ -170,13 +170,13 @@ public sealed partial class BrowserPane
             };
             if (parts.Length > 1 && double.TryParse(parts[1],
                     System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.InvariantCulture, out double width))
+                    System.Globalization.System.Globalization.CultureInfo.InvariantCulture, out double width))
             {
                 previewSideWidth = Math.Clamp(width, 280, 900);
             }
             if (parts.Length > 2 && double.TryParse(parts[2],
                     System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.InvariantCulture, out double height))
+                    System.Globalization.System.Globalization.CultureInfo.InvariantCulture, out double height))
             {
                 previewBottomHeight = Math.Clamp(height, 90, 900);
             }
@@ -199,7 +199,7 @@ public sealed partial class BrowserPane
                 _ => "bottom",
             };
             File.WriteAllText(DockSetting, string.Create(
-                System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.System.Globalization.CultureInfo.InvariantCulture,
                 $"{dock}|{previewSideWidth:0}|{previewBottomHeight:0}"));
         }
         catch (Exception error) when (IsFileError(error))
@@ -785,6 +785,7 @@ public sealed partial class BrowserPane
             player.IsLoopingEnabled = enabled && !PreviewLoopRegionActive;
         }
         SavePlaybackSetting(LoopSetting, "Loop", enabled);
+        LayoutLoopHandles();
     }
 
     private void LoadPreviewVolume()
@@ -891,15 +892,31 @@ public sealed partial class BrowserPane
         UpdatePreviewPlayback();
     }
 
-    private void CyclePreviewSpeed(object sender, RoutedEventArgs args)
+    private void SetPreviewSpeed(object sender, RoutedEventArgs args)
     {
-        previewSpeedIndex = (previewSpeedIndex + 1) % PreviewSpeeds.Length;
+        if (sender is not RadioMenuFlyoutItem { Tag: string tag } ||
+            !int.TryParse(tag, out int index) ||
+            index < 0 || index >= PreviewSpeeds.Length)
+        {
+            return;
+        }
+        previewSpeedIndex = index;
         PreviewSpeedButtonText();
         if (previewPlayer is { } player) player.PlaybackRate = PreviewRate;
     }
 
-    private void PreviewSpeedButtonText() =>
-        PreviewSpeed.Content = FormattableString.Invariant($"{PreviewRate:0.##}×");
+    private void PreviewSpeedButtonText()
+    {
+        PreviewSpeed.Content = FormattableString.Invariant($"{PreviewRate:0.##}× ▾");
+        if (PreviewSpeed.Flyout is MenuFlyout menu)
+        {
+            foreach (var item in menu.Items.OfType<RadioMenuFlyoutItem>())
+            {
+                item.IsChecked = item.Tag as string ==
+                    previewSpeedIndex.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
+        }
+    }
 
     private void TogglePreviewMute(object sender, RoutedEventArgs args)
     {
@@ -928,14 +945,29 @@ public sealed partial class BrowserPane
         double track = Math.Max(1, width - SeekTrackInset * 2);
         double startX = SeekTrackInset + (previewLoopStart ?? 0) / duration * track;
         double endX = SeekTrackInset + (previewLoopEnd ?? duration) / duration * track;
-        double top = (PreviewSeekHost.ActualHeight - PreviewLoopStartHandle.Height) / 2;
+        double top = (27 - PreviewLoopStartHandle.Height) / 2;
         Canvas.SetLeft(PreviewLoopStartHandle, startX - PreviewLoopStartHandle.Width / 2);
         Canvas.SetTop(PreviewLoopStartHandle, top);
         Canvas.SetLeft(PreviewLoopEndHandle, endX - PreviewLoopEndHandle.Width / 2);
         Canvas.SetTop(PreviewLoopEndHandle, top);
         Canvas.SetLeft(PreviewLoopRegion, startX);
-        Canvas.SetTop(PreviewLoopRegion,
-            (PreviewSeekHost.ActualHeight - PreviewLoopRegion.Height) / 2);
+        Canvas.SetTop(PreviewLoopRegion, (27 - PreviewLoopRegion.Height) / 2);
+        double labelTop = 27;
+        Canvas.SetLeft(PreviewLoopStartLabel,
+            Math.Clamp(startX - PreviewLoopStartLabel.Width / 2, 0,
+                Math.Max(0, width - PreviewLoopStartLabel.Width)));
+        Canvas.SetTop(PreviewLoopStartLabel, labelTop);
+        Canvas.SetLeft(PreviewLoopEndLabel,
+            Math.Clamp(endX - PreviewLoopEndLabel.Width / 2, 0,
+                Math.Max(0, width - PreviewLoopEndLabel.Width)));
+        Canvas.SetTop(PreviewLoopEndLabel, labelTop);
+        var labelVisibility = PreviewLoopRegionActive
+            ? Visibility.Visible : Visibility.Collapsed;
+        PreviewLoopStartLabel.Visibility = labelVisibility;
+        PreviewLoopEndLabel.Visibility = labelVisibility;
+        double handleOpacity = PreviewLoop.IsChecked == true ? 1 : 0.55;
+        PreviewLoopStartHandle.Opacity = handleOpacity;
+        PreviewLoopEndHandle.Opacity = handleOpacity;
         PreviewLoopRegion.Width = Math.Max(0, endX - startX);
         PreviewLoopRegion.Visibility = PreviewLoopRegionActive
             ? Visibility.Visible : Visibility.Collapsed;
@@ -948,6 +980,8 @@ public sealed partial class BrowserPane
             TimeSpan.FromSeconds(previewLoopStart ?? 0), TimeSpan.FromSeconds(duration));
         string end = MediaDisplay.PlaybackTime(
             TimeSpan.FromSeconds(previewLoopEnd ?? duration), TimeSpan.FromSeconds(duration));
+        PreviewLoopStartLabel.Text = start.Split('/')[0].Trim();
+        PreviewLoopEndLabel.Text = end.Split('/')[0].Trim();
         ToolTipService.SetToolTip(PreviewLoopStartHandle,
             $"Loop start {start.Split('/')[0].Trim()} — drag, or press I at the playhead");
         ToolTipService.SetToolTip(PreviewLoopEndHandle,
