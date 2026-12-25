@@ -208,7 +208,7 @@ public sealed partial class MainWindow : Window
         var headerHost = new Grid { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
         headerHost.Children.Add(header);
         var tab = new TabViewItem { Header = headerHost, Content = editor };
-        headerHost.AddHandler(PointerPressedEvent, new PointerEventHandler(async (_, args) =>
+        headerHost.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(async (_, args) =>
         {
             if (args.GetCurrentPoint(headerHost).Properties.IsMiddleButtonPressed)
             {

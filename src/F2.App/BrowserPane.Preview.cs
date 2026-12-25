@@ -8,7 +8,6 @@ using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
-using Microsoft.UI.Xaml.Shapes;
 using Windows.Data.Pdf;
 using Windows.Graphics.Imaging;
 using Windows.Media.Core;
@@ -1354,12 +1353,10 @@ public sealed partial class BrowserPane
 
         if (token.IsCancellationRequested)
         {
-            document.Dispose();
             token.ThrowIfCancellationRequested();
         }
         if (document.PageCount == 0)
         {
-            document.Dispose();
             PreviewState.Text = "PDF preview unavailable: the document has no pages.";
             return;
         }
@@ -1379,7 +1376,6 @@ public sealed partial class BrowserPane
         pdfRenderWork?.Cancel();
         pdfRenderWork = null;
         pdfRenderGeneration++;
-        pdfDocument?.Dispose();
         pdfDocument = null;
         pdfPageIndex = 0;
         pdfPageCount = 0;
@@ -1442,7 +1438,7 @@ public sealed partial class BrowserPane
             const double longEdge = 1600;
             var options = new PdfPageRenderOptions
             {
-                BackgroundColor = Windows.UI.Colors.White,
+                BackgroundColor = Microsoft.UI.Colors.White,
                 DestinationWidth = (uint)Math.Max(1, Math.Round(
                     pdfPageAspect >= 1 ? longEdge : longEdge * pdfPageAspect)),
                 DestinationHeight = (uint)Math.Max(1, Math.Round(

@@ -29,7 +29,7 @@ These are stage-specific supporting modules, not additional workflow versions or
 
 ### Current state
 
-- **Application candidate 0.37.0** targets Windows 11 x64. The preview card's text page is now the inline editor area for all text/code files (wider page, Save button, unsaved buffers kept per file), the editor pane remains for tabs/Markdown preview/Git conflicts, and the terminal + button gained a chevron menu for new Git Bash/PowerShell tabs, middle-click closes columns/tabs, workspaces save column layouts, and the terminal can pop out into its own window. The last full installation test was for 0.18.0.
+- **Application candidate 0.37.1** targets Windows 11 x64. The preview card's text page is now the inline editor area for all text/code files (wider page, Save button, unsaved buffers kept per file), the editor pane remains for tabs/Markdown preview/Git conflicts, and the terminal + button gained a chevron menu for new Git Bash/PowerShell tabs, middle-click closes columns/tabs, workspaces save column layouts, and the terminal can pop out into its own window. The last full installation test was for 0.18.0.
 - Each column has an inline tree, independent history, and an Up button. The workspace uses shared selection and cancellable reads to populate virtualized WinUI lists.
 - The browser supports local drive paths. Folder links are labeled and can be activated explicitly to open their resolved target as a new browsing root. To edit a linked file, browse to the original.
 - The editor supports multiple buffers and UTF-8 with or without BOM. It wraps lines to fit the resizable pane and prompts before closing a buffer with unsaved changes. Existing LF or CRLF is preserved. Mixed line endings, binary content, and files over the provisional 1 MiB limit are declined. Files without existing line breaks use LF when edited. A save compares Windows file identity and a content fingerprint and stages a same-directory replacement. A concurrent rename in the interval between the final check and replacement remains a limitation.
@@ -83,7 +83,9 @@ dotnet run --project .\tests\F2.Checks\F2.Checks.csproj
 
 For everyday operation, see the [usage guide](USAGE.md).
 
-### Verification for 0.37.0
+### Verification for 0.37.1
+
+- Alex's first Windows build of the 0.34–0.37 run (2026-12-25, from 0.33.2) failed with 22 errors: `Path` ambiguous again in BrowserPane.Preview.cs (unused Shapes using), `PointerPressedEvent` unqualified in MainWindow, `PdfDocument.Dispose` not existing in the projection, `Windows.UI.Colors` wrong namespace, a XAML compiler fallout, and a duplicate `replaced` local in the checks. 0.37.1 fixes all of them; rebuild pending.
 
 - Written by Muse on a Linux machine, where the WinUI app cannot build or run and no .NET SDK was available for the core checks. Alex approved preview-docking mockups on 2026-12-24 with one change: the dock button opens a Bottom/Left/Right menu (check on current) instead of cycling.
 - 0.37.0 is preview controls v3, designed with Alex on 2026-12-24: loop region handles drag on the seek bar itself (no [ ] or clear buttons; handles at the ends mean whole file, I/O snap to the playhead), -10s/+10s skip buttons and Left/Right 5-second arrows, a speed cycle button (1/1.25/1.5/2/0.5/0.75×), and a mute toggle that leaves the volume slider alone. Loop and speed are opt-in per file: switching files clears the region, turns Loop off and resets speed; hide/show and docking keep them. Not yet built on Windows. Needs Alex's pass: drag both handles on a video and an audio file (seek thumb still draggable, region loops, jump feel at the end handle), scroll to another file and confirm region/Loop/speed reset, skip buttons and arrows, speed cycle, mute/unmute restoring level, and the controls row fitting the narrow side dock.

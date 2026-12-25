@@ -871,11 +871,11 @@ try
     Check(Workspaces.Matches(savedWorkspaces[0], savedWorkspaces[0].Columns, 1) &&
           !Workspaces.Matches(savedWorkspaces[0], savedWorkspaces[0].Columns, 0),
         "Workspace match needs the same columns, sorts, and active index");
-    var replaced = new NavigationState();
-    replaced.OpenColumn(root);
-    replaced.Replace([(sibling, FolderSort.Type), (leaf, FolderSort.Oldest)], activeIndex: 5);
-    Check(replaced.Columns.Count == 2 && replaced.Active?.Path == leaf &&
-          replaced.Columns[0].Sort == FolderSort.Type,
+    var replacedNav = new NavigationState();
+    replacedNav.OpenColumn(root);
+    replacedNav.Replace([(sibling, FolderSort.Type), (leaf, FolderSort.Oldest)], activeIndex: 5);
+    Check(replacedNav.Columns.Count == 2 && replacedNav.Active?.Path == leaf &&
+          replacedNav.Columns[0].Sort == FolderSort.Type,
         "Replacing columns applies the layout and clamps the active index");
 }
 finally
