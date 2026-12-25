@@ -8,7 +8,7 @@
 >
 > **Development workflow:** Development State Machine Workflow, initially adopted at **v1.9.2**
 >
-> **Implementation status:** WinUI prototype candidate 0.37.7. See the [development record](DEVELOPMENT.md) for build and verification results.
+> **Implementation status:** WinUI prototype candidate 0.37.8. See the [development record](DEVELOPMENT.md) for build and verification results.
 
 
 ## 1. Purpose
@@ -53,7 +53,7 @@ This combines expand-in-place navigation inspired by [GNU Emacs Dired](https://w
 - Click a column heading or one of its rows to make it active. The highlighted heading identifies which column the address bar, folder picker, Back, Forward, Refresh, and Move here apply to. Back and Forward use that column’s history.
 - Drag a column by its title to reorder it. The column keeps its folder, expansion state, width, and history.
 - Close an individual column with the button in its header. A workspace keeps at least one column open.
-- Select a file to focus it. Text and code files show in the preview card as an editable page between narrow black side strips — that page is the editor area, with a Save button; wheel on the page scrolls the text, wheel on the sides cycles previewable files. Double-click or press Enter still opens the editor pane (tabs, Markdown preview, Git conflict resolution). A file has one buffer: while it is open in an editor tab the page is read-only, and unsaved inline edits must be saved before opening it in a tab.
+- Select a file to focus it. Text and code files show in the preview card as an editable page between narrow black side strips — that page is the editor area, with a Save button; wheel on the page scrolls the text, wheel on the sides cycles previewable files. Double-click or press Enter puts the caret in the page; the editor pane no longer pops up for text (it remains in code for Git conflict resolution, and Markdown preview may return as an option near Open with). A file has one buffer: while it is open in an editor tab the page is read-only, and unsaved inline edits must be saved before opening it in a tab.
 
 ### 3.3 Selection and moving
 

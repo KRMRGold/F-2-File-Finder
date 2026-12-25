@@ -454,6 +454,14 @@ public sealed partial class BrowserPane
             // not the text editor.
             await OpenDefaultAsync(entry.Path);
         }
+        else if (IsTextPreview(entry.Path) && !HasGitConflict(entry.Path))
+        {
+            // The preview page is the editor; double-click/Enter just puts
+            // the caret in it instead of popping the editor pane up. The
+            // pane (tabs, Markdown preview) stays in the code for conflict
+            // resolution and a possible future option near Open with.
+            FocusInlinePage(entry.Path);
+        }
         else
         {
             OpenDocument?.Invoke(entry.Path);

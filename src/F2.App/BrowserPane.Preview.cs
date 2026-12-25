@@ -140,6 +140,16 @@ public sealed partial class BrowserPane
     private static bool IsTextPreview(string path) =>
         PreviewFiles.Classify(Path.GetFileName(path)) == PreviewKind.Text;
 
+    /// <summary>Put the caret in the inline editor page for the shown file.</summary>
+    internal void FocusInlinePage(string path)
+    {
+        if (previewPath is { } shown && LocalPaths.Comparer.Equals(shown, path) &&
+            PreviewTextFrame.Visibility == Visibility.Visible)
+        {
+            PreviewText.Focus(FocusState.Programmatic);
+        }
+    }
+
     internal void InitPreview()
     {
         // handledEventsToo so the card sees wheel events even when a child
@@ -526,10 +536,6 @@ public sealed partial class BrowserPane
     {
         if (previewPath is not { } path) return;
         var menu = new MenuFlyout();
-        if (IsTextPreview(path))
-        {
-            menu.Items.Add(FileCommand("Open in editor", "\uE70F", "", () => OpenDocument?.Invoke(path)));
-        }
         menu.Items.Add(FileCommand("Open with…", "\uE8E5", "", async () => await LaunchAsync(path, ShowAppPicker)));
         menu.Items.Add(FileCommand("Open in default app", "\uE8A7", "", async () => await OpenDefaultAsync(path)));
         if (args.TryGetPosition(PreviewCard, out var point))
