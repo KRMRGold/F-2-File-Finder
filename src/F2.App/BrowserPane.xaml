@@ -362,20 +362,22 @@
                             <Canvas x:Name="PreviewLoopOverlay">
                                 <Rectangle x:Name="PreviewLoopRegion" Height="10" IsHitTestVisible="False"
                                            Fill="{ThemeResource AccentTextFillColorPrimaryBrush}" Opacity="0.35" />
-                                <Border x:Name="PreviewLoopStartHandle" Tag="start" Width="11" Height="20"
-                                        CornerRadius="3,0,0,3" Background="Transparent"
-                                        BorderBrush="{ThemeResource AccentTextFillColorPrimaryBrush}" BorderThickness="3,3,0,3"
+                                <Border x:Name="PreviewLoopStartHandle" Tag="start" Width="11" Height="20" Background="Transparent"
                                         PointerPressed="LoopHandlePressed" PointerMoved="LoopHandleMoved"
                                         PointerReleased="LoopHandleReleased" PointerCanceled="LoopHandleReleased"
                                         ToolTipService.ToolTip="Loop start: drag, or press I at the playhead"
-                                        AutomationProperties.Name="Loop start handle" />
-                                <Border x:Name="PreviewLoopEndHandle" Tag="end" Width="11" Height="20"
-                                        CornerRadius="0,3,3,0" Background="Transparent"
-                                        BorderBrush="{ThemeResource AccentTextFillColorPrimaryBrush}" BorderThickness="0,3,3,3"
+                                        AutomationProperties.Name="Loop start handle">
+                                    <Rectangle Width="3" HorizontalAlignment="Center"
+                                               Fill="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                </Border>
+                                <Border x:Name="PreviewLoopEndHandle" Tag="end" Width="11" Height="20" Background="Transparent"
                                         PointerPressed="LoopHandlePressed" PointerMoved="LoopHandleMoved"
                                         PointerReleased="LoopHandleReleased" PointerCanceled="LoopHandleReleased"
                                         ToolTipService.ToolTip="Loop end: drag, or press O at the playhead"
-                                        AutomationProperties.Name="Loop end handle" />
+                                        AutomationProperties.Name="Loop end handle">
+                                    <Rectangle Width="3" HorizontalAlignment="Center"
+                                               Fill="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                                </Border>
                                 <TextBlock x:Name="PreviewLoopStartLabel" Width="44" FontSize="10"
                                            TextAlignment="Center" IsHitTestVisible="False"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
