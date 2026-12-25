@@ -353,7 +353,7 @@
                              the ends for the whole file. The overlay canvas
                              has no background, so only the narrow handles
                              take clicks; seeking elsewhere is untouched. -->
-                        <Grid x:Name="PreviewSeekHost" Grid.Column="3" Height="40"
+                        <Grid x:Name="PreviewSeekHost" Grid.Column="3" Height="40" Margin="7,0,0,0"
                               SizeChanged="PreviewSeekHostSizeChanged">
                             <Slider x:Name="PreviewSeek" MinWidth="0" Height="27" VerticalAlignment="Top"
                                     Minimum="0" Maximum="1" StepFrequency="0.1" IsThumbToolTipEnabled="False"
