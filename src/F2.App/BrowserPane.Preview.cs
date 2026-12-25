@@ -927,10 +927,11 @@ public sealed partial class BrowserPane
 
     // --- Loop region handles on the seek bar ---
 
-    // The slider thumb is about 20px wide, so its travel (and the value
-    // mapping) is inset by roughly half that at each end; handles use the
-    // same inset so they line up with the thumb at 0 and at the end.
-    private const double SeekTrackInset = 10;
+    // Handles sit flush with the visible ends of the seek track (half the
+    // 3px line width), so whole-file loop lines read as start/end. The
+    // slider thumb center stops a few px short of that; the visual track
+    // end wins.
+    private const double SeekTrackInset = 2;
 
     private void PreviewSeekHostSizeChanged(object sender, SizeChangedEventArgs args) =>
         LayoutLoopHandles();

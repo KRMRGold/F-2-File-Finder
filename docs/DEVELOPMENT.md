@@ -29,7 +29,7 @@ These are stage-specific supporting modules, not additional workflow versions or
 
 ### Current state
 
-- **Application candidate 0.37.5** targets Windows 11 x64. The preview card's text page is now the inline editor area for all text/code files (wider page, Save button, unsaved buffers kept per file), the editor pane remains for tabs/Markdown preview/Git conflicts, and the terminal + button gained a chevron menu for new Git Bash/PowerShell tabs, middle-click closes columns/tabs, workspaces save column layouts, and the terminal can pop out into its own window. The last full installation test was for 0.18.0.
+- **Application candidate 0.37.6** targets Windows 11 x64. The preview card's text page is now the inline editor area for all text/code files (wider page, Save button, unsaved buffers kept per file), the editor pane remains for tabs/Markdown preview/Git conflicts, and the terminal + button gained a chevron menu for new Git Bash/PowerShell tabs, middle-click closes columns/tabs, workspaces save column layouts, and the terminal can pop out into its own window. The last full installation test was for 0.18.0.
 - Each column has an inline tree, independent history, and an Up button. The workspace uses shared selection and cancellable reads to populate virtualized WinUI lists.
 - The browser supports local drive paths. Folder links are labeled and can be activated explicitly to open their resolved target as a new browsing root. To edit a linked file, browse to the original.
 - The editor supports multiple buffers and UTF-8 with or without BOM. It wraps lines to fit the resizable pane and prompts before closing a buffer with unsaved changes. Existing LF or CRLF is preserved. Mixed line endings, binary content, and files over the provisional 1 MiB limit are declined. Files without existing line breaks use LF when edited. A save compares Windows file identity and a content fingerprint and stages a same-directory replacement. A concurrent rename in the interval between the final check and replacement remains a limitation.
@@ -83,8 +83,9 @@ dotnet run --project .\tests\F2.Checks\F2.Checks.csproj
 
 For everyday operation, see the [usage guide](USAGE.md).
 
-### Verification for 0.37.5
+### Verification for 0.37.6
 
+- 0.37.6: loop lines sit flush with the seek track ends (inset 10px to 2px; Alex said they did not look like start/end), and the Save/Open with row moved beneath the Autoplay/Loop/speed/volume row.
 - 0.37.5: loop handles are straight vertical lines instead of brackets (Alex's call after seeing them); 11px invisible hit area kept around the 3px line, labels/shade/dimming unchanged.
 - Alex's 0.37.3 build failed on a doubled `System.Globalization.System.Globalization` prefix from a careless sed (plus XAML fallout); core checks all passed. 0.37.4 fixes the prefix.
 - 0.37.3 (Alex picked mock A): loop handles are now bracket-shaped with the region shaded and start/end times labeled under the brackets (labels only while a region is set; brackets dim while Loop is off); speed is a dropdown menu (0.5×–2×, check on current) opening below the Autoplay/Loop row instead of click-to-cycle. Seek host grew to 40px for the labels.
