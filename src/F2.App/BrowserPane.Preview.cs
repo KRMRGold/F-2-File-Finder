@@ -170,13 +170,13 @@ public sealed partial class BrowserPane
             };
             if (parts.Length > 1 && double.TryParse(parts[1],
                     System.Globalization.NumberStyles.Float,
-                    System.Globalization.System.Globalization.CultureInfo.InvariantCulture, out double width))
+                    System.Globalization.CultureInfo.InvariantCulture, out double width))
             {
                 previewSideWidth = Math.Clamp(width, 280, 900);
             }
             if (parts.Length > 2 && double.TryParse(parts[2],
                     System.Globalization.NumberStyles.Float,
-                    System.Globalization.System.Globalization.CultureInfo.InvariantCulture, out double height))
+                    System.Globalization.CultureInfo.InvariantCulture, out double height))
             {
                 previewBottomHeight = Math.Clamp(height, 90, 900);
             }
@@ -199,7 +199,7 @@ public sealed partial class BrowserPane
                 _ => "bottom",
             };
             File.WriteAllText(DockSetting, string.Create(
-                System.Globalization.System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.CultureInfo.InvariantCulture,
                 $"{dock}|{previewSideWidth:0}|{previewBottomHeight:0}"));
         }
         catch (Exception error) when (IsFileError(error))
