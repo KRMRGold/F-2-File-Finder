@@ -278,18 +278,19 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <ScrollViewer HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto"
                                   VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
-                        <StackPanel x:Name="PreviewTabs" Orientation="Horizontal" Spacing="4" />
+                        <StackPanel Orientation="Horizontal" Spacing="4">
+                            <StackPanel x:Name="PreviewTabs" Orientation="Horizontal" Spacing="4" />
+                            <Button x:Name="PreviewNewTab" Style="{StaticResource ToolbarIcon}"
+                                    Click="NewViewerTab"
+                                    ToolTipService.ToolTip="New viewer tab" AutomationProperties.Name="New viewer tab">
+                                <FontIcon Glyph="&#xE710;" FontSize="12" />
+                            </Button>
+                        </StackPanel>
                     </ScrollViewer>
-                    <Button x:Name="PreviewNewTab" Grid.Column="1" Style="{StaticResource ToolbarIcon}"
-                            Click="NewViewerTab"
-                            ToolTipService.ToolTip="New viewer tab" AutomationProperties.Name="New viewer tab">
-                        <FontIcon Glyph="&#xE710;" FontSize="12" />
-                    </Button>
-            <StackPanel x:Name="PreviewCardButtons" Grid.Column="2" Orientation="Horizontal" Spacing="4"
+            <StackPanel x:Name="PreviewCardButtons" Grid.Column="1" Orientation="Horizontal" Spacing="4"
                         VerticalAlignment="Top" HorizontalAlignment="Right">
                 <Button x:Name="PreviewPopOut" Style="{StaticResource ToolbarIcon}"
                         Click="TogglePreviewPopOut"
