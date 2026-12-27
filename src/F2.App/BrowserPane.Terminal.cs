@@ -149,7 +149,9 @@ public sealed partial class BrowserPane
         var host = new Grid { Padding = new Thickness(8) };
         host.Children.Add(TerminalPanel);
         var window = new Window { Title = "Terminal \u2014 F-2", Content = host };
-        window.AppWindow.Resize(new Windows.Graphics.SizeInt32(900, 420));
+        // Remembered pop-out size, independent of the docked height.
+        ApplyAndTrackPopOutSize(window, TerminalPopOutSetting,
+            defaultWidth: 900, defaultHeight: 420, minWidth: 420, minHeight: 260);
         try
         {
             window.AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "F-2.ico"));

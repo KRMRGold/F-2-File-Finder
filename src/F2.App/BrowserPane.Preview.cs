@@ -2745,7 +2745,9 @@ public sealed partial class BrowserPane
                 ? $"{Path.GetFileName(path)} \u2014 F-2" : "Viewer \u2014 F-2",
             Content = host,
         };
-        window.AppWindow.Resize(new Windows.Graphics.SizeInt32(900, 640));
+        // Remembered pop-out size, independent of the dock sizes.
+        ApplyAndTrackPopOutSize(window, ViewerPopOutSetting,
+            defaultWidth: 900, defaultHeight: 640, minWidth: 360, minHeight: 300);
         try
         {
             window.AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "F-2.ico"));
