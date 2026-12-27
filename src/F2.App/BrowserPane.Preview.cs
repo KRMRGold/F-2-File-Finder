@@ -111,6 +111,15 @@ public sealed partial class BrowserPane
     // Git and terminal stay bottom in every dock.
     private enum PreviewDock { Bottom, Left, Right }
     private PreviewDock previewDock = PreviewDock.Bottom;
+
+    // Viewer pop-out, like the terminal's: the same card element moves
+    // into its own window, so tabs, inline buffer/caret, playback and
+    // PDF state survive. Not remembered across restarts.
+    private Window? previewWindow;
+    private bool previewDockHiddenOnClose;
+    private bool previewWindowForShutdown;
+    private int previewCardChildIndex;
+    private bool PreviewPoppedOut => previewWindow is not null;
     private double previewSideWidth = 340;
     private double previewBottomHeight = 201;
     private bool previewMediaDetailsWide;
@@ -184,6 +193,9 @@ public sealed partial class BrowserPane
         previewDismissedPath = null;
         lastSelectedPreviewPath = path;
         OpenViewerTab(path);
+        // Explicit double-click/Enter: bring the pop-out forward so the
+        // caret lands where Alex is looking. Plain clicks never do this.
+        previewWindow?.Activate();
         DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
         {
             if (LocalPaths.Comparer.Equals(previewPath, path) &&
@@ -636,6 +648,10 @@ public sealed partial class BrowserPane
 
     private void SetPreviewDock(PreviewDock dock)
     {
+        if (PreviewPoppedOut)
+        {
+            return;
+        }
         previewDock = dock;
         ApplyPreviewDock();
         SavePreviewDock();
@@ -643,22 +659,30 @@ public sealed partial class BrowserPane
 
     private void ApplyPreviewDock()
     {
-        bool side = previewDock != PreviewDock.Bottom;
-        bool visible = PreviewCard.Visibility == Visibility.Visible;
+        bool popped = PreviewPoppedOut;
+        // Inside the pop-out the card always uses the wide layout,
+        // whatever dock it will return to.
+        bool side = !popped && previewDock != PreviewDock.Bottom;
+        bool visible = !popped && PreviewCard.Visibility == Visibility.Visible;
+        PreviewDockButton.IsEnabled = !popped;
+        string popOutTip = popped ? "Dock viewer back" : "Pop out viewer";
+        ToolTipService.SetToolTip(PreviewPopOut, popOutTip);
+        AutomationProperties.SetName(PreviewPopOut, popOutTip);
 
         PreviewDockBottom.IsChecked = previewDock == PreviewDock.Bottom;
         PreviewDockLeft.IsChecked = previewDock == PreviewDock.Left;
         PreviewDockRight.IsChecked = previewDock == PreviewDock.Right;
         // Dock glyph: accent bar on the docked edge of the little panel icon.
-        PreviewDockGlyph.Width = side ? 4 : double.NaN;
-        PreviewDockGlyph.Height = side ? double.NaN : 4;
+        bool dockSide = previewDock != PreviewDock.Bottom;
+        PreviewDockGlyph.Width = dockSide ? 4 : double.NaN;
+        PreviewDockGlyph.Height = dockSide ? double.NaN : 4;
         PreviewDockGlyph.HorizontalAlignment = previewDock switch
         {
             PreviewDock.Left => HorizontalAlignment.Left,
             PreviewDock.Right => HorizontalAlignment.Right,
             _ => HorizontalAlignment.Stretch,
         };
-        PreviewDockGlyph.VerticalAlignment = side
+        PreviewDockGlyph.VerticalAlignment = dockSide
             ? VerticalAlignment.Stretch : VerticalAlignment.Bottom;
 
         // Keep some room for the columns even if a remembered width no
@@ -673,12 +697,15 @@ public sealed partial class BrowserPane
 
         if (!side)
         {
-            Grid.SetRow(PreviewCard, 2);
-            Grid.SetColumn(PreviewCard, 0);
-            Grid.SetColumnSpan(PreviewCard, 3);
-            PreviewCard.Width = double.NaN;
-            PreviewCard.Height = previewBottomHeight;
-            PreviewCard.Margin = new Thickness(0, 4, 0, 0);
+            if (!popped)
+            {
+                Grid.SetRow(PreviewCard, 2);
+                Grid.SetColumn(PreviewCard, 0);
+                Grid.SetColumnSpan(PreviewCard, 3);
+                PreviewCard.Width = double.NaN;
+                PreviewCard.Height = previewBottomHeight;
+                PreviewCard.Margin = new Thickness(0, 4, 0, 0);
+            }
             PreviewCard.MinHeight = previewMediaDetailsWide ? 169 : 0;
 
             PreviewMediaColumn.Width = new GridLength(2, GridUnitType.Star);
@@ -734,7 +761,8 @@ public sealed partial class BrowserPane
 
     private void UpdatePreviewResizeThumbs()
     {
-        bool visible = PreviewCard.Visibility == Visibility.Visible;
+        bool visible = !PreviewPoppedOut &&
+            PreviewCard.Visibility == Visibility.Visible;
         PreviewResizeThumb.Visibility = visible && previewDock == PreviewDock.Bottom
             ? Visibility.Visible : Visibility.Collapsed;
         bool side = visible && previewDock != PreviewDock.Bottom;
@@ -986,7 +1014,7 @@ public sealed partial class BrowserPane
     {
         if (previewPath is not { } path) return;
         // The tab bar has its own clicks; no file menu over it.
-        if (IsWithin(args.OriginalSource, PreviewTabs))
+        if (IsWithin(args.OriginalSource, PreviewTabBar))
         {
             return;
         }
@@ -1012,7 +1040,7 @@ public sealed partial class BrowserPane
         // cycles files, unless another control (the volume slider) already
         // used it.
         if (args.Handled || IsWithin(args.OriginalSource, PreviewText) ||
-            IsWithin(args.OriginalSource, PreviewTabs))
+            IsWithin(args.OriginalSource, PreviewTabBar))
         {
             return;
         }
@@ -1261,7 +1289,7 @@ public sealed partial class BrowserPane
             PreviewMedia.SetMediaPlayer(player);
             PreviewMedia.Visibility = Visibility.Visible;
             previewMediaDetailsWide = true;
-            if (previewDock == PreviewDock.Bottom)
+            if (PreviewPoppedOut || previewDock == PreviewDock.Bottom)
             {
                 PreviewCard.MinHeight = 169;
                 PreviewDetailsColumn.Width = new GridLength(302);
@@ -1282,7 +1310,7 @@ public sealed partial class BrowserPane
     {
         PreviewMedia.Visibility = PreviewPlaybackControls.Visibility = Visibility.Collapsed;
         previewMediaDetailsWide = false;
-        if (previewDock == PreviewDock.Bottom)
+        if (PreviewPoppedOut || previewDock == PreviewDock.Bottom)
         {
             PreviewCard.MinHeight = 0;
             PreviewDetailsColumn.Width = new GridLength(1, GridUnitType.Star);
@@ -1768,6 +1796,110 @@ public sealed partial class BrowserPane
         LoadImagePreview(null);
     }
 
+    private void TogglePreviewPopOut(object sender, RoutedEventArgs args)
+    {
+        if (PreviewPoppedOut)
+        {
+            previewWindow!.Close(); // Closed handler docks it back, visible.
+        }
+        else
+        {
+            PopOutPreview();
+        }
+    }
+
+    private void PopOutPreview()
+    {
+        if (PreviewPoppedOut || stopped || previewPath is not { } path)
+        {
+            return;
+        }
+        bool restoreCaret = InlinePageFocused;
+        previewCardChildIndex = BrowserLayout.Children.IndexOf(PreviewCard);
+        BrowserLayout.Children.Remove(PreviewCard);
+        PreviewCard.Margin = new Thickness(0);
+        PreviewCard.Width = double.NaN;
+        PreviewCard.Height = double.NaN;
+        PreviewCard.Visibility = Visibility.Visible;
+        var host = new Grid { Padding = new Thickness(8) };
+        host.Children.Add(PreviewCard);
+        var window = new Window
+        {
+            Title = $"{Path.GetFileName(path)} \u2014 F-2",
+            Content = host,
+        };
+        window.AppWindow.Resize(new Windows.Graphics.SizeInt32(900, 640));
+        try
+        {
+            window.AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "F-2.ico"));
+        }
+        catch (Exception error) when (IsFileError(error))
+        {
+            // The default icon is fine.
+        }
+        previewWindow = window;
+        window.Closed += (_, _) => DockPreview(window);
+        // Collapses the main-window card space, disables the dock menu,
+        // hides resize thumbs and switches the card to the wide layout;
+        // previewDock and its sizes stay untouched for dock-back.
+        ApplyPreviewDock();
+        window.Activate();
+        if (restoreCaret)
+        {
+            DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+            {
+                if (PreviewPoppedOut &&
+                    PreviewTextFrame.Visibility == Visibility.Visible)
+                {
+                    PreviewText.Focus(FocusState.Programmatic);
+                }
+            });
+        }
+    }
+
+    private void DockPreview(Window window)
+    {
+        if (previewWindow != window)
+        {
+            return;
+        }
+        previewWindow = null;
+        if (window.Content is Grid host)
+        {
+            host.Children.Remove(PreviewCard);
+            window.Content = null;
+        }
+        if (previewWindowForShutdown || stopped)
+        {
+            return;
+        }
+        bool hidden = previewDockHiddenOnClose || previewPath is null;
+        previewDockHiddenOnClose = false;
+        // Back at the original child index so the resize thumbs stay
+        // above the card, then ApplyPreviewDock restores the exact
+        // dock position and size.
+        BrowserLayout.Children.Insert(
+            Math.Clamp(previewCardChildIndex, 0, BrowserLayout.Children.Count),
+            PreviewCard);
+        PreviewCard.Visibility = hidden
+            ? Visibility.Collapsed : Visibility.Visible;
+        ApplyPreviewDock();
+        if (!hidden)
+        {
+            PreviewPopOut.Focus(FocusState.Programmatic);
+        }
+    }
+
+    /// <summary>Main window is closing for real: take the pop-out with it.</summary>
+    internal void ClosePreviewWindowForShutdown()
+    {
+        if (previewWindow is { } window)
+        {
+            previewWindowForShutdown = true;
+            window.Close();
+        }
+    }
+
     private async void LoadImagePreview(string? path)
     {
         // A play-next request only applies to its own file.
@@ -1803,11 +1935,26 @@ public sealed partial class BrowserPane
         {
             previewWheelDelta = 0;
             PreviewCard.Visibility = Visibility.Collapsed;
-            ApplyPreviewDock();
+            if (PreviewPoppedOut)
+            {
+                // Card x (or closing the last tab) while popped out
+                // docks the viewer back hidden; dismissed rules were
+                // already recorded by the caller.
+                previewDockHiddenOnClose = true;
+                previewWindow!.Close();
+            }
+            else
+            {
+                ApplyPreviewDock();
+            }
             return;
         }
 
         string name = Path.GetFileName(path);
+        if (previewWindow is { } popOut)
+        {
+            popOut.Title = $"{name} \u2014 F-2";
+        }
         PreviewName.Text = name;
         ToolTipService.SetToolTip(PreviewName, name);
         bool isPdf = PreviewFiles.Classify(name) == PreviewKind.Pdf;

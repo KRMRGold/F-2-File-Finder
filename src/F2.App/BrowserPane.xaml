@@ -272,11 +272,24 @@
                 </Grid.RowDefinitions>
                 <!-- Normal viewer tabs, like the terminal's: clicking a
                      previewable file opens/activates its tab, wheel and
-                     play next/previous retitle the active tab. -->
-                <ScrollViewer HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto"
-                              VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
-                    <StackPanel x:Name="PreviewTabs" Orientation="Horizontal" Spacing="4" />
-                </ScrollViewer>
+                     play next/previous retitle the active tab. The
+                     pop-out button sits at the right end of the same row,
+                     always visible while the tab strip scrolls. -->
+                <Grid x:Name="PreviewTabBar" ColumnSpacing="4">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <ScrollViewer HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto"
+                                  VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
+                        <StackPanel x:Name="PreviewTabs" Orientation="Horizontal" Spacing="4" />
+                    </ScrollViewer>
+                    <Button x:Name="PreviewPopOut" Grid.Column="1" Style="{StaticResource ToolbarIcon}"
+                            Click="TogglePreviewPopOut"
+                            ToolTipService.ToolTip="Pop out viewer" AutomationProperties.Name="Pop out viewer">
+                        <FontIcon Glyph="&#xE8A7;" FontSize="12" />
+                    </Button>
+                </Grid>
             <Grid x:Name="PreviewCardGrid" Grid.Row="1" ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition x:Name="PreviewMediaColumn" Width="2*" />
