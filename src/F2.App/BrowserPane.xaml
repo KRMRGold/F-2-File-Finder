@@ -272,23 +272,12 @@
                 </Grid.RowDefinitions>
                 <!-- Normal viewer tabs, like the terminal's: clicking a
                      previewable file opens/activates its tab, wheel and
-                     play next/previous retitle the active tab. The
-                     pop-out button sits at the right end of the same row,
-                     always visible while the tab strip scrolls. -->
-                <Grid x:Name="PreviewTabBar" ColumnSpacing="4">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
+                     play next/previous retitle the active tab. -->
+                <Grid x:Name="PreviewTabBar">
                     <ScrollViewer HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto"
                                   VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
                         <StackPanel x:Name="PreviewTabs" Orientation="Horizontal" Spacing="4" />
                     </ScrollViewer>
-                    <Button x:Name="PreviewPopOut" Grid.Column="1" Style="{StaticResource ToolbarIcon}"
-                            Click="TogglePreviewPopOut"
-                            ToolTipService.ToolTip="Pop out viewer" AutomationProperties.Name="Pop out viewer">
-                        <FontIcon Glyph="&#xE8A7;" FontSize="12" />
-                    </Button>
                 </Grid>
             <Grid x:Name="PreviewCardGrid" Grid.Row="1" ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
@@ -478,6 +467,11 @@
                 </StackPanel>
                 <StackPanel x:Name="PreviewCardButtons" Grid.Column="2" Orientation="Horizontal" Spacing="4"
                             VerticalAlignment="Top" HorizontalAlignment="Right">
+                    <Button x:Name="PreviewPopOut" Style="{StaticResource ToolbarIcon}"
+                            Click="TogglePreviewPopOut"
+                            ToolTipService.ToolTip="Pop out viewer" AutomationProperties.Name="Pop out viewer">
+                        <FontIcon Glyph="&#xE8A7;" FontSize="12" />
+                    </Button>
                     <Button x:Name="PreviewDockButton" Style="{StaticResource ToolbarIcon}"
                             ToolTipService.ToolTip="Dock preview" AutomationProperties.Name="Dock preview">
                         <Grid Width="16" Height="12">
