@@ -296,10 +296,6 @@ public sealed partial class BrowserPane
         if (!LocalPaths.Comparer.Equals(movedPreview, previewPath))
         {
             previewPath = movedPreview;
-            if (previewPath is { } shown)
-            {
-                PreviewName.Text = Path.GetFileName(shown);
-            }
             viewerMoved = true;
         }
         if (viewerPositions.Any(position =>

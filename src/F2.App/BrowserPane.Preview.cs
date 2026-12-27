@@ -258,8 +258,11 @@ public sealed partial class BrowserPane
     private int previewCardChildIndex;
     private bool PreviewPoppedOut => previewWindow is not null;
     private double previewSideWidth = 340;
-    private double previewBottomHeight = 201;
-    private bool previewMediaDetailsWide;
+    private double previewBottomHeight = 248;
+    // Media shown on the card: bottom/pop-out minimum height must
+    // fit header + a sliver of media + both control rows.
+    private bool previewMediaShown;
+    private string previewSizeText = "";
 
     // Play next/previous (and autoplay advance) change the active tab
     // to the target and start it even when Autoplay is off; the path
@@ -514,7 +517,7 @@ public sealed partial class BrowserPane
         string signature = string.Join("\n", viewerTabs.Select((tab, i) =>
                 (tab ?? "") + (tab is not null && HasDirtyInlineBuffer(tab) ? " *" : "") +
                 (viewerMediaSessions[i]?.IsPlaying == true ? " >" : ""))) +
-            $"|active={activeViewerTabIndex}";
+            $"|active={activeViewerTabIndex}|size={previewSizeText}";
         if (signature == viewerTabsSignature)
         {
             return;
@@ -629,9 +632,14 @@ public sealed partial class BrowserPane
             IsChecked = active,
         };
         AutomationProperties.SetName(tab, playing ? $"Tab {name}, playing" : $"Tab {name}");
+        // Name is the tab title; type/size (known for the shown file)
+        // ride in the tooltip with the full path.
+        string detail = path is not null && active && LocalPaths.Comparer.Equals(path, previewPath) &&
+                previewSizeText.Length > 0
+            ? $"\n{previewSizeText}" : "";
         ToolTipService.SetToolTip(tab,
             path is null ? "New tab \u2014 click a file to open it in this tab"
-            : playing ? $"{path} (playing)" : path);
+            : playing ? $"{path}{detail} (playing)" : $"{path}{detail}");
         return tab;
     }
 
@@ -1108,6 +1116,7 @@ public sealed partial class BrowserPane
         // PageUp/PageDown flip PDF pages only while focus is inside the
         // card (e.g. on the page buttons); columns/editor keep their keys.
         PreviewCard.KeyDown += PreviewCardKeyDown;
+        PreviewCard.SizeChanged += (_, _) => LayoutPreviewActionRow();
         LoadPreviewDock();
         ApplyPreviewDock();
     }
@@ -1187,8 +1196,6 @@ public sealed partial class BrowserPane
     private void ApplyPreviewDock()
     {
         bool popped = PreviewPoppedOut;
-        // Inside the pop-out the card always uses the wide layout,
-        // whatever dock it will return to.
         bool side = !popped && previewDock != PreviewDock.Bottom;
         bool visible = !popped && PreviewCard.Visibility == Visibility.Visible;
         PreviewDockButton.IsEnabled = !popped;
@@ -1222,6 +1229,9 @@ public sealed partial class BrowserPane
         PreviewRightColumn.Width = new GridLength(
             previewDock == PreviewDock.Right && visible ? sideWidth : 0);
 
+        // The card itself is single-column in every dock (media over
+        // control rows); only its placement in the browser grid and
+        // its remembered size change with the dock.
         if (!side)
         {
             if (!popped)
@@ -1233,22 +1243,7 @@ public sealed partial class BrowserPane
                 PreviewCard.Height = previewBottomHeight;
                 PreviewCard.Margin = new Thickness(0, 4, 0, 0);
             }
-            PreviewCard.MinHeight = previewMediaDetailsWide ? 169 : 0;
-
-            PreviewMediaColumn.Width = new GridLength(2, GridUnitType.Star);
-            PreviewDetailsColumn.MinWidth = 216;
-            PreviewDetailsColumn.Width = previewMediaDetailsWide
-                ? new GridLength(302) : new GridLength(1, GridUnitType.Star);
-            PreviewButtonsColumn.Width = new GridLength(0);
-            PreviewMediaRow.Height = new GridLength(1, GridUnitType.Star);
-            PreviewDetailsRow.Height = new GridLength(0);
-            Grid.SetRow(PreviewMediaFrame, 0);
-            Grid.SetColumn(PreviewMediaFrame, 0);
-            Grid.SetColumnSpan(PreviewMediaFrame, 1);
-            Grid.SetRow(PreviewDetails, 0);
-            Grid.SetColumn(PreviewDetails, 1);
-            Grid.SetColumnSpan(PreviewDetails, 1);
-            PreviewDetails.VerticalAlignment = VerticalAlignment.Center;
+            PreviewCard.MinHeight = previewMediaShown ? 158 : 0;
         }
         else
         {
@@ -1260,22 +1255,6 @@ public sealed partial class BrowserPane
             PreviewCard.MinHeight = 0;
             PreviewCard.Margin = previewDock == PreviewDock.Left
                 ? new Thickness(0, 0, 4, 0) : new Thickness(4, 0, 0, 0);
-
-            // Tall card: media on top, details underneath. Card buttons
-            // live in the tab/header row in every dock.
-            PreviewMediaColumn.Width = new GridLength(1, GridUnitType.Star);
-            PreviewDetailsColumn.MinWidth = 0;
-            PreviewDetailsColumn.Width = GridLength.Auto;
-            PreviewButtonsColumn.Width = new GridLength(0);
-            PreviewMediaRow.Height = new GridLength(1, GridUnitType.Star);
-            PreviewDetailsRow.Height = GridLength.Auto;
-            Grid.SetRow(PreviewMediaFrame, 0);
-            Grid.SetColumn(PreviewMediaFrame, 0);
-            Grid.SetColumnSpan(PreviewMediaFrame, 3);
-            Grid.SetRow(PreviewDetails, 1);
-            Grid.SetColumn(PreviewDetails, 0);
-            Grid.SetColumnSpan(PreviewDetails, 3);
-            PreviewDetails.VerticalAlignment = VerticalAlignment.Top;
         }
         UpdatePreviewResizeThumbs();
         UpdateViewerToggle();
@@ -1422,10 +1401,9 @@ public sealed partial class BrowserPane
         PreviewSave.Visibility = inlineDocument is not null ? Visibility.Visible : Visibility.Collapsed;
         PreviewSave.IsEnabled = dirty && !inlineSaving;
         PreviewStatus.Text = inlineNote ?? (dirty ? "Unsaved changes" : "");
-        if (previewPath is { } path && IsTextPreview(path))
-        {
-            PreviewName.Text = dirty ? $"{Path.GetFileName(path)} \u2022" : Path.GetFileName(path);
-        }
+        ToolTipService.SetToolTip(PreviewStatus,
+            PreviewStatus.Text.Length > 0 ? PreviewStatus.Text : null);
+        // Dirty dot lives on the tab title now (RefreshViewerTabs).
         RefreshViewerTabs();
     }
 
@@ -1572,12 +1550,35 @@ public sealed partial class BrowserPane
         args.Handled = true;
     }
 
+    // Type/size text under the media; also feeds the active tab's
+    // tooltip, so refresh the tab bar when it changes.
+    private void SetPreviewSize(string text)
+    {
+        previewSizeText = text;
+        PreviewSize.Text = text;
+        RefreshViewerTabs();
+    }
+
+    // Action row under the media: toggles/PDF controls left, type/size
+    // + status middle, Save/Open with right. On a narrow card with
+    // media shown the toggles need the whole first line, so size/status
+    // and Save/Open with drop to a second line instead of clipping.
+    private void LayoutPreviewActionRow()
+    {
+        bool narrow = PreviewPlaybackControls.Visibility == Visibility.Visible &&
+            PreviewCard.ActualWidth > 0 && PreviewCard.ActualWidth < 384;
+        Grid.SetRow(PreviewSizeStatus, narrow ? 1 : 0);
+        Grid.SetColumn(PreviewSizeStatus, narrow ? 0 : 1);
+        Grid.SetColumnSpan(PreviewSizeStatus, narrow ? 2 : 1);
+        Grid.SetRow(PreviewSaveOpen, narrow ? 1 : 0);
+    }
+
     private void BrowseMediaWithWheel(object sender, PointerRoutedEventArgs args)
     {
         // Wheel over the text page scrolls the text itself, exactly like
         // the editor; wheel over a PDF page flips its pages. Wheel over
         // image/video/audio content, on the left/right black strips
-        // beside the content, or over the details cycles files; the
+        // beside the content, or over the control rows under the media cycles files; the
         // top/bottom letterbox does not.
         if (args.Handled || IsWithin(args.OriginalSource, PreviewText) ||
             IsWithin(args.OriginalSource, PreviewTabBar))
@@ -1616,7 +1617,9 @@ public sealed partial class BrowserPane
         BrowseMediaWithWheelCore(args);
     }
 
-    // Wheel file-cycling zones: over the details panel; on the
+    // Wheel file-cycling zones: over the control rows under the
+    // media (buttons/sliders there consume their own wheel first,
+    // via args.Handled); on the
     // left/right black strips beside the content (level with it); and,
     // for image/video/audio, over the content itself - a video filling
     // the pop-out frame has no strips, so the center must cycle. Text
@@ -1627,7 +1630,7 @@ public sealed partial class BrowserPane
     private bool IsWheelCycleZone(PointerRoutedEventArgs args)
     {
         var point = args.GetCurrentPoint(PreviewCard).Position;
-        if (ElementRect(PreviewDetails) is { } details &&
+        if (ElementRect(PreviewControls) is { } details &&
             point.X >= details.Left && point.X <= details.Right &&
             point.Y >= details.Top && point.Y <= details.Bottom)
         {
@@ -2024,18 +2027,18 @@ public sealed partial class BrowserPane
     private void AttachMediaSession(ViewerMediaSession session)
     {
         string mediaKind = session.Audio ? "Audio" : "Video";
-        PreviewSize.Text = $"{mediaKind} · {Path.GetExtension(session.Path).TrimStart('.').ToUpperInvariant()} · {session.Size}";
+        SetPreviewSize($"{mediaKind} · {Path.GetExtension(session.Path).TrimStart('.').ToUpperInvariant()} · {session.Size}");
         AutomationProperties.SetName(PreviewMedia, $"{mediaKind} preview");
         PreviewLoop.IsChecked = session.LoopEnabled;
         PreviewSpeedButtonText();
         PreviewMedia.SetMediaPlayer(session.Player);
         PreviewMedia.Visibility = Visibility.Visible;
-        previewMediaDetailsWide = true;
+        previewMediaShown = true;
         if (PreviewPoppedOut || previewDock == PreviewDock.Bottom)
         {
-            PreviewCard.MinHeight = 169;
-            PreviewDetailsColumn.Width = new GridLength(302);
+            PreviewCard.MinHeight = 158;
         }
+        LayoutPreviewActionRow();
         PreviewPlaybackControls.Visibility = Visibility.Visible;
         PreviewPlay.IsEnabled = PreviewSkipBack.IsEnabled =
             PreviewSkipForward.IsEnabled = session.Opened;
@@ -2055,12 +2058,12 @@ public sealed partial class BrowserPane
     private void DetachPreviewMediaSurface()
     {
         PreviewMedia.Visibility = PreviewPlaybackControls.Visibility = Visibility.Collapsed;
-        previewMediaDetailsWide = false;
+        previewMediaShown = false;
         if (PreviewPoppedOut || previewDock == PreviewDock.Bottom)
         {
             PreviewCard.MinHeight = 0;
-            PreviewDetailsColumn.Width = new GridLength(1, GridUnitType.Star);
         }
+        LayoutPreviewActionRow();
         if (previewVolumeChanged)
         {
             SavePlaybackSetting(VolumeSetting, "volume", true, ((int)PreviewVolume.Value).ToString());
@@ -2850,9 +2853,10 @@ public sealed partial class BrowserPane
         ReleasePdfPreview();
         PreviewSave.Visibility = Visibility.Collapsed;
         PreviewStatus.Text = "";
-        PreviewSize.Text = "";
-        PreviewName.Text = "";
-        ToolTipService.SetToolTip(PreviewName, null);
+        SetPreviewSize("");
+        // Empty tab / no file: no control rows, just the frame.
+        PreviewControls.Visibility = path is null
+            ? Visibility.Collapsed : Visibility.Visible;
         PreviewOpenWith.IsEnabled = path is not null;
         if (path is null && emptyTab)
         {
@@ -2898,8 +2902,6 @@ public sealed partial class BrowserPane
         {
             popOut.Title = $"{name} \u2014 F-2";
         }
-        PreviewName.Text = name;
-        ToolTipService.SetToolTip(PreviewName, name);
         bool isPdf = PreviewFiles.Classify(name) == PreviewKind.Pdf;
         AutomationProperties.SetName(PreviewImage,
             isPdf ? $"PDF preview for {name}" : $"Image preview for {name}");
@@ -2937,8 +2939,8 @@ public sealed partial class BrowserPane
             }, work.Token);
             work.Token.ThrowIfCancellationRequested();
             string size = MediaDisplay.FileSize(bytes);
-            PreviewSize.Text = size;
-            ToolTipService.SetToolTip(PreviewSize, $"{bytes:N0} bytes");
+            SetPreviewSize(size);
+            ToolTipService.SetToolTip(PreviewSize, $"{bytes:N0} bytes. Drag to copy the original file.");
             StorageFile file = await StorageFile.GetFileFromPathAsync(path).AsTask(work.Token);
             work.Token.ThrowIfCancellationRequested();
             previewDragFile = file;
@@ -2971,7 +2973,7 @@ public sealed partial class BrowserPane
                     previewImageAspect = svg.RasterizePixelHeight > 0
                         ? svg.RasterizePixelWidth / svg.RasterizePixelHeight : 0;
                     PreviewState.Text = PreviewImage.Source is null ? "SVG preview unavailable" : "";
-                    PreviewSize.Text = $"SVG · {size}";
+                    SetPreviewSize($"SVG · {size}");
                 }
                 return;
             }
@@ -2994,7 +2996,7 @@ public sealed partial class BrowserPane
                 if (!work.IsCancellationRequested)
                 {
                     PreviewImage.Source = animation;
-                    PreviewSize.Text = $"{decoder.OrientedPixelWidth:N0} × {decoder.OrientedPixelHeight:N0} · GIF · {size}";
+                    SetPreviewSize($"{decoder.OrientedPixelWidth:N0} × {decoder.OrientedPixelHeight:N0} · GIF · {size}");
                     PreviewState.Text = "";
                 }
                 return;
@@ -3013,7 +3015,7 @@ public sealed partial class BrowserPane
             if (!work.IsCancellationRequested)
             {
                 PreviewImage.Source = source;
-                PreviewSize.Text = $"{decoder.OrientedPixelWidth:N0} × {decoder.OrientedPixelHeight:N0} · {size}";
+                SetPreviewSize($"{decoder.OrientedPixelWidth:N0} × {decoder.OrientedPixelHeight:N0} · {size}");
                 PreviewState.Text = "";
             }
         }
@@ -3041,7 +3043,7 @@ public sealed partial class BrowserPane
     {
         string format = extension.Length > 1
             ? extension.TrimStart('.').ToUpperInvariant() : "Text";
-        PreviewSize.Text = $"{format} · {size}";
+        SetPreviewSize($"{format} · {size}");
         bool openInTab = IsOpenInEditorTab?.Invoke(path) == true;
 
         if (inlineBuffers.TryGetValue(path, out TextDocument? dirty) && dirty.IsDirty)
@@ -3095,8 +3097,7 @@ public sealed partial class BrowserPane
             token.ThrowIfCancellationRequested();
             if (truncated)
             {
-                PreviewSize.Text =
-                    $"{format} · {size} · first {MediaDisplay.FileSize(TextPreview.MaximumBytes)} shown";
+                SetPreviewSize($"{format} · {size} · first {MediaDisplay.FileSize(TextPreview.MaximumBytes)} shown");
             }
             SetPreviewText(text, readOnly: true, path);
         }
@@ -3108,6 +3109,7 @@ public sealed partial class BrowserPane
         {
             PreviewState.Text = "Preview unavailable";
             PreviewStatus.Text = inlineNote ?? "";
+            ToolTipService.SetToolTip(PreviewStatus, inlineNote);
         }
     }
 
@@ -3150,7 +3152,7 @@ public sealed partial class BrowserPane
     private async Task LoadPdfPreviewAsync(string path, StorageFile file, long bytes,
         string size, CancellationToken token)
     {
-        PreviewSize.Text = $"PDF \u00b7 {size}";
+        SetPreviewSize($"PDF \u00b7 {size}");
         if (bytes > PdfMaximumBytes)
         {
             PreviewState.Text =
@@ -3238,7 +3240,7 @@ public sealed partial class BrowserPane
     private void UpdatePdfDetails(string path)
     {
         string page = $"Page {pdfPageIndex + 1} / {pdfPageCount}";
-        PreviewSize.Text = $"PDF \u00b7 {pdfSize} \u00b7 {page}";
+        SetPreviewSize($"PDF \u00b7 {pdfSize} \u00b7 {page}");
         PreviewPdfPage.Text = page;
         PreviewPdfPrevious.IsEnabled = pdfPageIndex > 0;
         PreviewPdfNext.IsEnabled = pdfPageIndex < pdfPageCount - 1;

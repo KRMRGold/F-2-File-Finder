@@ -16,8 +16,11 @@ public sealed partial class BrowserPane
         }
     }
 
+    // Bottom dock minimum: header + sliver of media + control rows
+    // (158 with media rows shown, less for image/text/PDF).
     private void ResizePreviewPanel(object sender, DragDeltaEventArgs args) =>
-        PreviewCard.Height = ResizePanelHeight(PreviewCard, args.VerticalChange, 90);
+        PreviewCard.Height = ResizePanelHeight(PreviewCard, args.VerticalChange,
+            PreviewCard.MinHeight > 0 ? PreviewCard.MinHeight : 110);
 
     private double ResizePanelHeight(FrameworkElement panel, double change, double minimum) =>
         Math.Clamp(panel.Height - change, minimum, Math.Max(minimum, panel.ActualHeight + ColumnScroll.ActualHeight - 90));
