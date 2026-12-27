@@ -90,6 +90,7 @@ public sealed partial class BrowserPane : UserControl
         AddHandler(KeyDownEvent, new KeyEventHandler(FileKeyDown), handledEventsToo: true);
         PreviewAutoplay.IsChecked = File.Exists(AutoplaySetting);
         PreviewLoop.IsChecked = File.Exists(LoopSetting);
+        LoadPreviewPlayNext();
         LoadPreviewVolume();
         InitPreview();
         InitTerminal();

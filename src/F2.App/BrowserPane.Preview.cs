@@ -24,6 +24,11 @@ public sealed partial class BrowserPane
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "F-2", "autoplay.enabled");
     private static readonly string LoopSetting = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "F-2", "loop.enabled");
+    // Play next defaults ON (Alex asked for the feature; autoplay advance
+    // used to ride on Autoplay), so unlike the .enabled flags above this
+    // file records "on"/"off" explicitly: absent means on.
+    private static readonly string PlayNextSetting = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "F-2", "play-next.txt");
 
     private static readonly string VolumeSetting = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "F-2", "volume.txt");
@@ -1314,11 +1319,13 @@ public sealed partial class BrowserPane
                 player.Play();
                 return;
             }
-            // Autoplay on: play the next audio/video in the folder.
-            // Autoplay off (or no next file): stop here, as before.
-            if (PreviewAutoplay.IsChecked == true)
+            // Play next on: play the next audio/video in the folder,
+            // regardless of Autoplay (that only gates starting playback
+            // when a file is selected manually). Play next off (or no
+            // next file): stop here.
+            if (PreviewPlayNext.IsChecked == true)
             {
-                PlayAdjacentPreviewMedia(1);
+                AdvanceToNextPreviewMedia();
             }
         });
         player.MediaFailed += (_, _) => DispatcherQueue.TryEnqueue(() =>
@@ -1337,7 +1344,6 @@ public sealed partial class BrowserPane
                 PreviewCard.MinHeight = 169;
                 PreviewDetailsColumn.Width = new GridLength(302);
             }
-            UpdatePreviewMediaNeighbors();
             PreviewTime.Text = MediaDisplay.PlaybackTime(TimeSpan.Zero, TimeSpan.Zero);
             PreviewPlaybackControls.Visibility = Visibility.Visible;
             player.Source = MediaSource.CreateFromStorageFile(file);
@@ -1358,7 +1364,6 @@ public sealed partial class BrowserPane
             PreviewCard.MinHeight = 0;
             PreviewDetailsColumn.Width = new GridLength(1, GridUnitType.Star);
         }
-        PreviewPreviousMedia.IsEnabled = PreviewNextMedia.IsEnabled = false;
         if (previewVolumeChanged)
         {
             SavePlaybackSetting(VolumeSetting, "volume", true, ((int)PreviewVolume.Value).ToString());
@@ -1392,6 +1397,34 @@ public sealed partial class BrowserPane
         }
         SavePlaybackSetting(LoopSetting, "Loop", enabled);
         LayoutLoopHandles();
+    }
+
+    private void TogglePreviewPlayNext(object sender, RoutedEventArgs args)
+    {
+        bool enabled = PreviewPlayNext.IsChecked == true;
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(PlayNextSetting)!);
+            File.WriteAllText(PlayNextSetting, enabled ? "on" : "off");
+        }
+        catch (Exception error) when (IsFileError(error))
+        {
+            ShowNotice("Could not remember Play next. The change applies to this session only.");
+        }
+    }
+
+    internal void LoadPreviewPlayNext()
+    {
+        try
+        {
+            PreviewPlayNext.IsChecked = !File.Exists(PlayNextSetting) ||
+                !string.Equals(File.ReadAllText(PlayNextSetting).Trim(), "off",
+                    StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception error) when (IsFileError(error))
+        {
+            PreviewPlayNext.IsChecked = true;
+        }
     }
 
     private void LoadPreviewVolume()
@@ -1498,29 +1531,22 @@ public sealed partial class BrowserPane
         UpdatePreviewPlayback();
     }
 
-    // --- Play next/previous audio or video in the folder ---
+    // --- Play next: advance to the next audio/video in the folder ---
 
-    private void PlayPreviousPreviewMedia(object sender, RoutedEventArgs args) =>
-        PlayAdjacentPreviewMedia(-1);
-
-    private void PlayNextPreviewMedia(object sender, RoutedEventArgs args) =>
-        PlayAdjacentPreviewMedia(1);
-
-    /// <summary>Jump to the next/previous audio-or-video file in the shown
-    /// file's folder and play it. The active tab changes to the target in
-    /// place, like wheel cycling. No wrap at the ends.</summary>
-    private void PlayAdjacentPreviewMedia(int direction)
+    /// <summary>When a song/video ends with Play next on and Loop off,
+    /// jump to the next audio-or-video file in the folder and play it.
+    /// The active tab changes to the target in place, like wheel
+    /// cycling. No wrap at the end; no next file means stop.</summary>
+    private void AdvanceToNextPreviewMedia()
     {
         if (previewPath is not { } path || IsTransferring)
         {
             return;
         }
-        (string? previous, string? next, FolderColumn? column) =
+        (string? _, string? next, FolderColumn? column) =
             PreviewMediaNeighbors(path);
-        string? target = direction > 0 ? next : previous;
-        if (target is null)
+        if (next is not { } target)
         {
-            UpdatePreviewMediaNeighbors();
             return;
         }
         // Keep column selection in sync when the target is listed, like
@@ -1541,21 +1567,7 @@ public sealed partial class BrowserPane
         ScheduleRender();
     }
 
-    private void UpdatePreviewMediaNeighbors()
-    {
-        if (previewPath is not { } path ||
-            PreviewFiles.Classify(Path.GetFileName(path)) is not
-                (PreviewKind.Audio or PreviewKind.Video))
-        {
-            PreviewPreviousMedia.IsEnabled = PreviewNextMedia.IsEnabled = false;
-            return;
-        }
-        (string? previous, string? next, _) = PreviewMediaNeighbors(path);
-        PreviewPreviousMedia.IsEnabled = previous is not null;
-        PreviewNextMedia.IsEnabled = next is not null;
-    }
-
-    /// <summary>Previous/next audio-or-video neighbors of a file, in the
+    /// <summary>Audio-or-video neighbors of a file, in the
     /// current column list order when a column lists its folder (the same
     /// order wheel browsing uses), otherwise folder listing order by name.
     /// Images, text and PDFs are skipped; ends do not wrap.</summary>
