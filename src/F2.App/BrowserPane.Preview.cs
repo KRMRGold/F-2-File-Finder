@@ -91,6 +91,17 @@ public sealed partial class BrowserPane
     private string? lastSelectedPreviewPath;
     private string viewerTabsSignature = "";
 
+    // Drag-to-reorder state for the tab strip. The model is only
+    // reordered on release; during the drag the tab+close pair follows
+    // the pointer and the other tabs shift to show the drop slot.
+    private int dragViewerTabIndex = -1;
+    private uint dragViewerTabPointerId;
+    private double dragViewerTabStartX;
+    private bool viewerTabDragging;
+    private bool suppressViewerTabClick;
+    private int dragViewerTabInsertIndex = -1;
+    private List<(FrameworkElement Tab, FrameworkElement Close, double Left, double Width)> dragViewerTabSlots = [];
+
     // Remembered caret/scroll per text file, most recent first.
     private IReadOnlyList<ViewerTextPosition> viewerPositions = [];
     private string? textPositionPath;
@@ -362,6 +373,12 @@ public sealed partial class BrowserPane
     /// (it is called on every inline-status update, i.e. every keystroke).</summary>
     private void RefreshViewerTabs()
     {
+        if (viewerTabDragging)
+        {
+            // Rebuilding mid-drag would drop pointer capture; the drag
+            // end invalidates the signature and refreshes.
+            return;
+        }
         string signature = string.Join("\n", viewerTabs.Select(tab =>
                 (tab ?? "") + (tab is not null && HasDirtyInlineBuffer(tab) ? " *" : ""))) +
             $"|active={activeViewerTabIndex}";
@@ -377,15 +394,45 @@ public sealed partial class BrowserPane
             int index = i;
             string? path = viewerTabs[i];
             var tab = MakeViewerTab(path, active: index == activeViewerTabIndex);
-            tab.Click += (_, _) => ActivateViewerTab(index);
+            tab.Click += (_, _) =>
+            {
+                if (suppressViewerTabClick)
+                {
+                    return;
+                }
+                ActivateViewerTab(index);
+            };
             tab.AddHandler(PointerPressedEvent, new PointerEventHandler((_, args) =>
             {
                 if (args.GetCurrentPoint(tab).Properties.IsMiddleButtonPressed)
                 {
                     args.Handled = true;
                     CloseViewerTab(index);
+                    return;
                 }
+                BeginViewerTabDragCandidate(index, tab, args);
             }), handledEventsToo: true);
+            tab.AddHandler(PointerMovedEvent, new PointerEventHandler(
+                (_, args) => TrackViewerTabDrag(tab, args)), handledEventsToo: true);
+            tab.AddHandler(PointerReleasedEvent, new PointerEventHandler(
+                (_, args) => EndViewerTabDrag(tab, args, commit: true)), handledEventsToo: true);
+            tab.AddHandler(PointerCanceledEvent, new PointerEventHandler(
+                (_, args) => EndViewerTabDrag(tab, args, commit: false)), handledEventsToo: true);
+            tab.PointerCaptureLost += (_, args) =>
+            {
+                if (viewerTabDragging && args.Pointer.PointerId == dragViewerTabPointerId)
+                {
+                    CancelViewerTabDrag();
+                }
+            };
+            tab.KeyDown += (_, args) =>
+            {
+                if (viewerTabDragging && args.Key == Windows.System.VirtualKey.Escape)
+                {
+                    args.Handled = true;
+                    CancelViewerTabDrag();
+                }
+            };
             PreviewTabs.Children.Add(tab);
             var close = new Button
             {
@@ -424,6 +471,209 @@ public sealed partial class BrowserPane
         ToolTipService.SetToolTip(tab,
             path ?? "New tab \u2014 click a file to open it in this tab");
         return tab;
+    }
+
+    /// <summary>Records a possible tab drag on left press. A press-release
+    /// without moving past the threshold stays a plain click (switch tab);
+    /// dragging never switches tabs, even an inactive one.</summary>
+    private void BeginViewerTabDragCandidate(int index, ToggleButton tab, PointerRoutedEventArgs args)
+    {
+        if (viewerTabDragging || viewerTabs.Count < 2 ||
+            !args.GetCurrentPoint(tab).Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+        dragViewerTabIndex = index;
+        dragViewerTabPointerId = args.Pointer.PointerId;
+        dragViewerTabStartX = args.GetCurrentPoint(PreviewTabs).Position.X;
+        dragViewerTabInsertIndex = index;
+        // Snapshot slot geometry (tab + its close button) before any
+        // transforms, so insertion math uses the resting layout.
+        dragViewerTabSlots = [];
+        for (int i = 0; i + 1 < PreviewTabs.Children.Count; i += 2)
+        {
+            var slotTab = (FrameworkElement)PreviewTabs.Children[i];
+            var slotClose = (FrameworkElement)PreviewTabs.Children[i + 1];
+            double left = slotTab.TransformToVisual(PreviewTabs)
+                .TransformPoint(new Windows.Foundation.Point(0, 0)).X;
+            double closeLeft = slotClose.TransformToVisual(PreviewTabs)
+                .TransformPoint(new Windows.Foundation.Point(0, 0)).X;
+            dragViewerTabSlots.Add((slotTab, slotClose, left,
+                closeLeft + slotClose.ActualWidth - left));
+        }
+        tab.CapturePointer(args.Pointer);
+    }
+
+    private void TrackViewerTabDrag(ToggleButton tab, PointerRoutedEventArgs args)
+    {
+        if (dragViewerTabIndex < 0 || args.Pointer.PointerId != dragViewerTabPointerId ||
+            !args.GetCurrentPoint(tab).Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+        double pointerX = args.GetCurrentPoint(PreviewTabs).Position.X;
+        double delta = pointerX - dragViewerTabStartX;
+        if (!viewerTabDragging)
+        {
+            if (Math.Abs(delta) < 6)
+            {
+                return;
+            }
+            viewerTabDragging = true;
+            suppressViewerTabClick = true;
+            var (dragTab, dragClose, _, _) = dragViewerTabSlots[dragViewerTabIndex];
+            dragTab.Opacity = 0.85;
+            dragClose.Opacity = 0.85;
+            Canvas.SetZIndex(dragTab, 1);
+            Canvas.SetZIndex(dragClose, 1);
+        }
+        args.Handled = true;
+        AutoScrollViewerTabStrip(args);
+
+        var dragged = dragViewerTabSlots[dragViewerTabIndex];
+        double stripRight = dragViewerTabSlots[^1].Left + dragViewerTabSlots[^1].Width;
+        double clamped = Math.Clamp(delta, -dragged.Left,
+            stripRight - dragged.Width - dragged.Left);
+        SetViewerTabSlotOffset(dragged, clamped);
+
+        // Insertion slot: how many other tabs' centers sit left of the
+        // dragged tab's center. Others shift to open that gap.
+        double draggedCenter = dragged.Left + clamped + dragged.Width / 2;
+        int insert = 0;
+        for (int i = 0; i < dragViewerTabSlots.Count; i++)
+        {
+            if (i != dragViewerTabIndex &&
+                dragViewerTabSlots[i].Left + dragViewerTabSlots[i].Width / 2 < draggedCenter)
+            {
+                insert++;
+            }
+        }
+        dragViewerTabInsertIndex = insert;
+        double cursor = 0;
+        for (int position = 0; position < dragViewerTabSlots.Count; position++)
+        {
+            if (position == insert)
+            {
+                cursor += dragged.Width + 4;
+            }
+            int slotIndex = position < dragViewerTabIndex ? position : position + 1;
+            if (slotIndex >= dragViewerTabSlots.Count)
+            {
+                break;
+            }
+            var slot = dragViewerTabSlots[slotIndex];
+            SetViewerTabSlotOffset(slot, cursor - slot.Left);
+            cursor += slot.Width + 4;
+        }
+    }
+
+    private static void SetViewerTabSlotOffset(
+        (FrameworkElement Tab, FrameworkElement Close, double Left, double Width) slot,
+        double offset)
+    {
+        slot.Tab.RenderTransform = new TranslateTransform { X = offset };
+        slot.Close.RenderTransform = new TranslateTransform { X = offset };
+    }
+
+    private void AutoScrollViewerTabStrip(PointerRoutedEventArgs args)
+    {
+        // Nudge the strip when dragging near its visible edges. Only on
+        // pointer movement; holding still at the edge does not keep
+        // scrolling.
+        DependencyObject? parent = VisualTreeHelper.GetParent(PreviewTabs);
+        while (parent is not null and not ScrollViewer)
+        {
+            parent = VisualTreeHelper.GetParent(parent);
+        }
+        if (parent is not ScrollViewer strip || strip.ScrollableWidth <= 0)
+        {
+            return;
+        }
+        double x = args.GetCurrentPoint(strip).Position.X;
+        if (x < 24)
+        {
+            strip.ChangeView(Math.Max(0, strip.HorizontalOffset - 12), null, null, true);
+        }
+        else if (x > strip.ActualWidth - 24)
+        {
+            strip.ChangeView(Math.Min(strip.ScrollableWidth,
+                strip.HorizontalOffset + 12), null, null, true);
+        }
+    }
+
+    private void EndViewerTabDrag(ToggleButton tab, PointerRoutedEventArgs args, bool commit)
+    {
+        if (dragViewerTabIndex < 0 || args.Pointer.PointerId != dragViewerTabPointerId)
+        {
+            return;
+        }
+        if (!viewerTabDragging)
+        {
+            // Plain click: let the Click handler switch tabs.
+            dragViewerTabIndex = -1;
+            dragViewerTabSlots = [];
+            return;
+        }
+        int from = dragViewerTabIndex;
+        int insert = dragViewerTabInsertIndex;
+        ClearViewerTabDragVisuals();
+        if (commit && insert >= 0 && insert != from)
+        {
+            string? moved = viewerTabs[from];
+            viewerTabs.RemoveAt(from);
+            viewerTabs.Insert(insert, moved);
+            if (activeViewerTabIndex == from)
+            {
+                activeViewerTabIndex = insert;
+            }
+            else if (from < activeViewerTabIndex && insert >= activeViewerTabIndex)
+            {
+                activeViewerTabIndex--;
+            }
+            else if (from > activeViewerTabIndex && insert <= activeViewerTabIndex)
+            {
+                activeViewerTabIndex++;
+            }
+            SaveViewerTabs();
+        }
+        viewerTabsSignature = "";
+        RefreshViewerTabs();
+        // Click fires after release; keep it suppressed until it has had
+        // its chance, then clear so the next real click works.
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low,
+            () => suppressViewerTabClick = false);
+    }
+
+    private void CancelViewerTabDrag()
+    {
+        if (!viewerTabDragging)
+        {
+            dragViewerTabIndex = -1;
+            dragViewerTabSlots = [];
+            return;
+        }
+        ClearViewerTabDragVisuals();
+        viewerTabsSignature = "";
+        RefreshViewerTabs();
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low,
+            () => suppressViewerTabClick = false);
+    }
+
+    private void ClearViewerTabDragVisuals()
+    {
+        foreach (var slot in dragViewerTabSlots)
+        {
+            slot.Tab.RenderTransform = null;
+            slot.Close.RenderTransform = null;
+            slot.Tab.Opacity = 1;
+            slot.Close.Opacity = 1;
+            Canvas.SetZIndex(slot.Tab, 0);
+            Canvas.SetZIndex(slot.Close, 0);
+        }
+        viewerTabDragging = false;
+        dragViewerTabIndex = -1;
+        dragViewerTabInsertIndex = -1;
+        dragViewerTabSlots = [];
     }
 
     private void LoadViewerTabs()
