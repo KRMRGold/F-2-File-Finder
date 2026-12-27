@@ -65,14 +65,14 @@ public sealed partial class BrowserPane
     private bool previewRightClickSuppressed;
     private int previewWheelDelta;
 
-    // Pinned viewer tabs plus one browse slot. Browsing files fills the
-    // browse slot; pinned tabs stay put until closed. activePinnedPath is
-    // null while the browse slot is showing. Selection-driven updates only
-    // act when the selected previewable file actually changes, so renders
-    // never yank the viewer off a pinned tab back to the selection.
-    private readonly List<string> pinnedViewerTabs = [];
-    private string? browsePreviewPath;
-    private string? activePinnedPath;
+    // Normal viewer tabs, like the terminal's: every tab is equal.
+    // Clicking/selecting a previewable file opens its tab (or activates
+    // the existing one); wheel cycling and play next/previous change the
+    // active tab's file in place. Selection-driven updates only act when
+    // the selected previewable file actually changes, so renders never
+    // yank the viewer off the active tab back to the selection.
+    private readonly List<string> viewerTabs = [];
+    private int activeViewerTabIndex = -1;
     private string? lastSelectedPreviewPath;
     private string viewerTabsSignature = "";
 
@@ -115,19 +115,10 @@ public sealed partial class BrowserPane
     private double previewBottomHeight = 201;
     private bool previewMediaDetailsWide;
 
-    // Play next/previous (and autoplay advance) load the target in the
-    // browse slot and start it even when Autoplay is off; the path ties
-    // the request to that file so switching away cancels it.
+    // Play next/previous (and autoplay advance) change the active tab
+    // to the target and start it even when Autoplay is off; the path
+    // ties the request to that file so switching away cancels it.
     private string? previewPlayWhenOpenedPath;
-
-    // Pop-out: the same PreviewCard element is reparented into its own
-    // Window (like the terminal panel), so tabs, inline buffer/caret,
-    // media playback and PDF state survive. Not remembered on restart.
-    private Window? previewWindow;
-    private int previewCardLayoutIndex = -1;
-    private bool previewDockHiddenOnClose;
-    private bool previewWindowForShutdown;
-    private bool PreviewPoppedOut => previewWindow is not null;
 
     /// <summary>Set by MainWindow: is this file open in an editor tab?</summary>
     internal Func<string, bool>? IsOpenInEditorTab { get; set; }
@@ -188,17 +179,11 @@ public sealed partial class BrowserPane
     /// is an explicit request to see it).</summary>
     internal void FocusInlinePage(string path)
     {
-        // Double-click/Enter in the columns is browsing: show it in the
-        // browse slot (reopening after the x too), then put the caret in.
+        // Double-click/Enter opens or activates the file's tab (reopening
+        // the viewer after the x too), then puts the caret in.
         previewDismissedPath = null;
         lastSelectedPreviewPath = path;
-        ShowBrowsePreview(path);
-        if (PreviewPoppedOut)
-        {
-            // Explicit double-click/Enter: the caret goes in the page, so
-            // the pop-out comes forward to receive it.
-            previewWindow!.Activate();
-        }
+        OpenViewerTab(path);
         DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
         {
             if (LocalPaths.Comparer.Equals(previewPath, path) &&
@@ -217,117 +202,114 @@ public sealed partial class BrowserPane
         previewRightClickSuppressed = false;
         previewDismissedPath = null;
         lastSelectedPreviewPath = path;
-        // Clicking files in the main window updates a popped-out viewer
-        // without stealing focus; only a hidden viewer comes forward.
-        bool bringForward = PreviewPoppedOut &&
-            PreviewCard.Visibility != Visibility.Visible;
-        ShowBrowsePreview(path);
-        if (bringForward)
-        {
-            previewWindow!.Activate();
-        }
+        OpenViewerTab(path);
     }
 
-    /// <summary>Show a file in the browse slot, activating that tab. The
-    /// same file already showing (e.g. as a pinned tab) only switches the
-    /// active tab, without reloading it.</summary>
-    private void ShowBrowsePreview(string path)
+    /// <summary>Open a file's tab, or activate it if already open (no
+    /// duplicates from clicking/selecting).</summary>
+    private void OpenViewerTab(string path)
     {
-        browsePreviewPath = path;
-        activePinnedPath = null;
-        if (!LocalPaths.Comparer.Equals(previewPath, path))
-        {
-            previewPath = path;
-            LoadImagePreview(path);
-        }
-        RefreshViewerTabs();
-    }
-
-    private void ActivatePinnedTab(string path)
-    {
-        previewDismissedPath = null;
-        activePinnedPath = path;
-        if (!LocalPaths.Comparer.Equals(previewPath, path))
-        {
-            previewPath = path;
-            LoadImagePreview(path);
-        }
-        RefreshViewerTabs();
-    }
-
-
-    private void TogglePreviewPin(object sender, RoutedEventArgs args)
-    {
-        if (previewPath is not { } path)
-        {
-            RefreshViewerTabs();
-            return;
-        }
-        if (pinnedViewerTabs.Any(pinned => LocalPaths.Comparer.Equals(pinned, path)))
-        {
-            ClosePinnedTab(path);
-            return;
-        }
-        pinnedViewerTabs.Add(path);
-        activePinnedPath = path;
-        SaveViewerTabs();
-        RefreshViewerTabs();
-    }
-
-    private void ClosePinnedTab(string path)
-    {
-        int index = pinnedViewerTabs.FindIndex(
-            pinned => LocalPaths.Comparer.Equals(pinned, path));
+        int index = viewerTabs.FindIndex(
+            tab => LocalPaths.Comparer.Equals(tab, path));
         if (index < 0)
         {
+            viewerTabs.Add(path);
+            index = viewerTabs.Count - 1;
+        }
+        ActivateViewerTab(index);
+    }
+
+    private void ActivateViewerTab(int index)
+    {
+        if (index < 0 || index >= viewerTabs.Count)
+        {
             return;
         }
-        bool wasActive = LocalPaths.Comparer.Equals(activePinnedPath, path);
-        pinnedViewerTabs.RemoveAt(index);
+        previewDismissedPath = null;
+        activeViewerTabIndex = index;
+        string path = viewerTabs[index];
+        if (!LocalPaths.Comparer.Equals(previewPath, path))
+        {
+            previewPath = path;
+            LoadImagePreview(path);
+        }
         SaveViewerTabs();
-        if (HasDirtyInlineBuffer(path))
+        RefreshViewerTabs();
+    }
+
+    /// <summary>Wheel cycling and play next/previous browse within the
+    /// active tab: the tab retitles to the new file instead of opening
+    /// another tab. That can leave two tabs on the same file; clicking a
+    /// file still activates its first tab. Duplicates are dropped the
+    /// next time tabs are read back from disk.</summary>
+    private void ChangeActiveViewerTab(string path)
+    {
+        if (activeViewerTabIndex < 0 || activeViewerTabIndex >= viewerTabs.Count)
+        {
+            OpenViewerTab(path);
+            return;
+        }
+        viewerTabs[activeViewerTabIndex] = path;
+        previewDismissedPath = null;
+        lastSelectedPreviewPath = path;
+        if (!LocalPaths.Comparer.Equals(previewPath, path))
+        {
+            previewPath = path;
+            LoadImagePreview(path);
+        }
+        SaveViewerTabs();
+        RefreshViewerTabs();
+    }
+
+    private void CloseViewerTab(int index)
+    {
+        if (index < 0 || index >= viewerTabs.Count)
+        {
+            return;
+        }
+        string path = viewerTabs[index];
+        bool wasActive = index == activeViewerTabIndex;
+        viewerTabs.RemoveAt(index);
+        if (HasDirtyInlineBuffer(path) &&
+            !viewerTabs.Any(tab => LocalPaths.Comparer.Equals(tab, path)))
         {
             ShowNotice(
                 $"Unsaved changes to {Path.GetFileName(path)} are kept. Select the file again to save them.");
         }
-        if (!wasActive)
+        if (viewerTabs.Count == 0)
         {
-            RefreshViewerTabs();
-            return;
-        }
-        activePinnedPath = null;
-        if (browsePreviewPath is { } browse)
-        {
-            ShowBrowsePreview(browse);
-        }
-        else if (pinnedViewerTabs.Count > 0)
-        {
-            ActivatePinnedTab(pinnedViewerTabs[Math.Min(index, pinnedViewerTabs.Count - 1)]);
-        }
-        else
-        {
+            // Closing the last tab hides the viewer. lastSelectedPreviewPath
+            // stays, so renders do not immediately reopen the same file;
+            // tapping it (or selecting another) opens a fresh tab.
+            activeViewerTabIndex = -1;
             previewPath = null;
             previewDismissedPath = null;
             LoadImagePreview(null);
+            SaveViewerTabs();
             RefreshViewerTabs();
+            return;
         }
+        if (wasActive)
+        {
+            // Neighbor: the tab that slid into this slot, else the left one.
+            ActivateViewerTab(Math.Min(index, viewerTabs.Count - 1));
+            return;
+        }
+        if (index < activeViewerTabIndex)
+        {
+            activeViewerTabIndex--;
+        }
+        SaveViewerTabs();
+        RefreshViewerTabs();
     }
 
     /// <summary>Rebuilds the tab bar; skipped when nothing it shows changed
     /// (it is called on every inline-status update, i.e. every keystroke).</summary>
     private void RefreshViewerTabs()
     {
-        string signature = string.Join("\n", pinnedViewerTabs.Select(pinned =>
-                pinned + (HasDirtyInlineBuffer(pinned) ? " *" : ""))) +
-            $"|browse={browsePreviewPath}|active={activePinnedPath}|shown={previewPath}" +
-            $"|browseDirty={browsePreviewPath is { } browse && HasDirtyInlineBuffer(browse)}";
-        bool pinnedShown = previewPath is { } shown &&
-            pinnedViewerTabs.Any(pinned => LocalPaths.Comparer.Equals(pinned, shown));
-        PreviewPinButton.IsChecked = pinnedShown;
-        PreviewPinButton.IsEnabled = previewPath is not null;
-        string pinTip = pinnedShown ? "Unpin this tab" : "Pin this file as a tab";
-        ToolTipService.SetToolTip(PreviewPinButton, pinTip);
-        AutomationProperties.SetName(PreviewPinButton, pinTip);
+        string signature = string.Join("\n", viewerTabs.Select(tab =>
+                tab + (HasDirtyInlineBuffer(tab) ? " *" : ""))) +
+            $"|active={activeViewerTabIndex}";
         if (signature == viewerTabsSignature)
         {
             return;
@@ -335,18 +317,18 @@ public sealed partial class BrowserPane
         viewerTabsSignature = signature;
 
         PreviewTabs.Children.Clear();
-        foreach (string pinned in pinnedViewerTabs)
+        for (int i = 0; i < viewerTabs.Count; i++)
         {
-            string path = pinned;
-            var tab = MakeViewerTab(path, pinned: true,
-                active: LocalPaths.Comparer.Equals(activePinnedPath, path));
-            tab.Click += (_, _) => ActivatePinnedTab(path);
+            int index = i;
+            string path = viewerTabs[i];
+            var tab = MakeViewerTab(path, active: index == activeViewerTabIndex);
+            tab.Click += (_, _) => ActivateViewerTab(index);
             tab.AddHandler(PointerPressedEvent, new PointerEventHandler((_, args) =>
             {
                 if (args.GetCurrentPoint(tab).Properties.IsMiddleButtonPressed)
                 {
                     args.Handled = true;
-                    ClosePinnedTab(path);
+                    CloseViewerTab(index);
                 }
             }), handledEventsToo: true);
             PreviewTabs.Children.Add(tab);
@@ -356,29 +338,20 @@ public sealed partial class BrowserPane
                 Width = 20,
                 Content = new FontIcon { Glyph = "\uE711", FontSize = 9 },
             };
-            AutomationProperties.SetName(close, $"Close pinned tab {Path.GetFileName(path)}");
-            ToolTipService.SetToolTip(close, "Close pinned tab");
-            close.Click += (_, _) => ClosePinnedTab(path);
+            AutomationProperties.SetName(close, $"Close tab {Path.GetFileName(path)}");
+            ToolTipService.SetToolTip(close, "Close tab");
+            close.Click += (_, _) => CloseViewerTab(index);
             PreviewTabs.Children.Add(close);
-        }
-        if (browsePreviewPath is { } browsePath)
-        {
-            var browseTab = MakeViewerTab(browsePath, pinned: false,
-                active: activePinnedPath is null &&
-                        LocalPaths.Comparer.Equals(previewPath, browsePath));
-            browseTab.Click += (_, _) => ShowBrowsePreview(browsePath);
-            PreviewTabs.Children.Add(browseTab);
         }
     }
 
-    private ToggleButton MakeViewerTab(string path, bool pinned, bool active)
+    private ToggleButton MakeViewerTab(string path, bool active)
     {
         string name = Path.GetFileName(path);
         var label = new TextBlock
         {
             Text = HasDirtyInlineBuffer(path) ? $"{name} \u2022" : name,
             FontSize = 12,
-            FontStyle = pinned ? Windows.UI.Text.FontStyle.Normal : Windows.UI.Text.FontStyle.Italic,
             MaxWidth = 140,
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center,
@@ -390,11 +363,9 @@ public sealed partial class BrowserPane
             MinHeight = 0,
             Padding = new Thickness(7, 0, 7, 0),
             IsChecked = active,
-            Opacity = pinned || active ? 1 : 0.7,
         };
-        AutomationProperties.SetName(tab,
-            pinned ? $"Pinned tab {name}" : $"Browsing {name}");
-        ToolTipService.SetToolTip(tab, pinned ? path : $"{path} (browsing)");
+        AutomationProperties.SetName(tab, $"Tab {name}");
+        ToolTipService.SetToolTip(tab, path);
         return tab;
     }
 
@@ -403,24 +374,39 @@ public sealed partial class BrowserPane
         try
         {
             // Tabs are restored as a list only; the viewer does not open on
-            // launch just because pinned tabs exist. Missing files drop out.
-            foreach (string path in ViewerTabs.DeserializeTabs(File.ReadAllText(ViewerTabsSetting)))
+            // launch just because tabs exist. Missing files drop out, and
+            // the active index follows its file if it survived.
+            ViewerTabState state = ViewerTabs.DeserializeTabs(
+                File.ReadAllText(ViewerTabsSetting));
+            string? activePath = state.ActiveIndex >= 0 &&
+                    state.ActiveIndex < state.Paths.Count
+                ? state.Paths[state.ActiveIndex] : null;
+            foreach (string path in state.Paths)
             {
                 if (File.Exists(path))
                 {
-                    pinnedViewerTabs.Add(path);
+                    viewerTabs.Add(path);
                 }
+            }
+            int active = activePath is null ? -1 : viewerTabs.FindIndex(
+                tab => LocalPaths.Comparer.Equals(tab, activePath));
+            activeViewerTabIndex = active >= 0 ? active
+                : Math.Clamp(state.ActiveIndex, -1, viewerTabs.Count - 1);
+            if (viewerTabs.Count > 0 && activeViewerTabIndex < 0)
+            {
+                activeViewerTabIndex = 0;
             }
         }
         catch (Exception error) when (IsFileError(error))
         {
-            // Missing or unreadable setting: no pinned tabs.
+            // Missing or unreadable setting: no tabs.
         }
     }
 
     private void SaveViewerTabs() =>
-        SaveViewerSetting(ViewerTabsSetting, ViewerTabs.SerializeTabs(pinnedViewerTabs),
-            "Could not remember the pinned viewer tabs. They apply to this session only.");
+        SaveViewerSetting(ViewerTabsSetting,
+            ViewerTabs.SerializeTabs(viewerTabs, activeViewerTabIndex),
+            "Could not remember the viewer tabs. They apply to this session only.");
 
     private void LoadViewerPositions()
     {
@@ -650,10 +636,6 @@ public sealed partial class BrowserPane
 
     private void SetPreviewDock(PreviewDock dock)
     {
-        if (PreviewPoppedOut)
-        {
-            return;
-        }
         previewDock = dock;
         ApplyPreviewDock();
         SavePreviewDock();
@@ -661,16 +643,8 @@ public sealed partial class BrowserPane
 
     private void ApplyPreviewDock()
     {
-        // Popped out, the card uses the wide layout in its own window and
-        // takes no space in the main window; previewDock is kept as-is so
-        // docking back restores the exact previous position and sizes.
-        bool popped = PreviewPoppedOut;
-        bool side = !popped && previewDock != PreviewDock.Bottom;
+        bool side = previewDock != PreviewDock.Bottom;
         bool visible = PreviewCard.Visibility == Visibility.Visible;
-        PreviewDockButton.IsEnabled = !popped;
-        string popTip = popped ? "Dock viewer back" : "Pop out viewer";
-        ToolTipService.SetToolTip(PreviewPopOutButton, popTip);
-        AutomationProperties.SetName(PreviewPopOutButton, popTip);
 
         PreviewDockBottom.IsChecked = previewDock == PreviewDock.Bottom;
         PreviewDockLeft.IsChecked = previewDock == PreviewDock.Left;
@@ -693,9 +667,9 @@ public sealed partial class BrowserPane
             ? Math.Min(previewSideWidth, Math.Max(280, BrowserLayout.ActualWidth - 320))
             : previewSideWidth;
         PreviewLeftColumn.Width = new GridLength(
-            !popped && previewDock == PreviewDock.Left && visible ? sideWidth : 0);
+            previewDock == PreviewDock.Left && visible ? sideWidth : 0);
         PreviewRightColumn.Width = new GridLength(
-            !popped && previewDock == PreviewDock.Right && visible ? sideWidth : 0);
+            previewDock == PreviewDock.Right && visible ? sideWidth : 0);
 
         if (!side)
         {
@@ -703,9 +677,9 @@ public sealed partial class BrowserPane
             Grid.SetColumn(PreviewCard, 0);
             Grid.SetColumnSpan(PreviewCard, 3);
             PreviewCard.Width = double.NaN;
-            PreviewCard.Height = popped ? double.NaN : previewBottomHeight;
-            PreviewCard.Margin = popped ? new Thickness(0) : new Thickness(0, 4, 0, 0);
-            PreviewCard.MinHeight = !popped && previewMediaDetailsWide ? 169 : 0;
+            PreviewCard.Height = previewBottomHeight;
+            PreviewCard.Margin = new Thickness(0, 4, 0, 0);
+            PreviewCard.MinHeight = previewMediaDetailsWide ? 169 : 0;
 
             PreviewMediaColumn.Width = new GridLength(2, GridUnitType.Star);
             PreviewDetailsColumn.MinWidth = 216;
@@ -760,7 +734,7 @@ public sealed partial class BrowserPane
 
     private void UpdatePreviewResizeThumbs()
     {
-        bool visible = PreviewCard.Visibility == Visibility.Visible && !PreviewPoppedOut;
+        bool visible = PreviewCard.Visibility == Visibility.Visible;
         PreviewResizeThumb.Visibility = visible && previewDock == PreviewDock.Bottom
             ? Visibility.Visible : Visibility.Collapsed;
         bool side = visible && previewDock != PreviewDock.Bottom;
@@ -794,111 +768,16 @@ public sealed partial class BrowserPane
         SavePreviewDock();
     }
 
-    // --- Viewer pop-out (same pattern as the terminal panel) ---
-
-    private void TogglePreviewPopOut(object sender, RoutedEventArgs args)
-    {
-        if (PreviewPoppedOut)
-        {
-            previewWindow!.Close(); // Closed handler docks it back, visible.
-        }
-        else
-        {
-            PopOutPreview();
-        }
-    }
-
-    private void PopOutPreview()
-    {
-        if (PreviewPoppedOut || stopped ||
-            PreviewCard.Visibility != Visibility.Visible)
-        {
-            return;
-        }
-        bool caretInPage = InlinePageFocused;
-        // Remember z-order: the resize thumbs must stay above the card
-        // after docking back, so it cannot simply be re-added last.
-        previewCardLayoutIndex = BrowserLayout.Children.IndexOf(PreviewCard);
-        BrowserLayout.Children.Remove(PreviewCard);
-        var host = new Grid { Padding = new Thickness(8) };
-        host.Children.Add(PreviewCard);
-        var window = new Window
-        {
-            Title = previewPath is { } path
-                ? $"{Path.GetFileName(path)} \u2014 F-2"
-                : "Viewer \u2014 F-2",
-            Content = host,
-        };
-        window.AppWindow.Resize(new Windows.Graphics.SizeInt32(900, 640));
-        try
-        {
-            window.AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "F-2.ico"));
-        }
-        catch (Exception error) when (IsFileError(error))
-        {
-            // The default icon is fine.
-        }
-        previewWindow = window;
-        window.Closed += (_, _) => DockPreview(window);
-        // Wide layout in the pop-out; main-window card space collapses.
-        ApplyPreviewDock();
-        window.Activate();
-        if (caretInPage)
-        {
-            PreviewText.Focus(FocusState.Programmatic);
-        }
-    }
-
-    private void DockPreview(Window window)
-    {
-        if (previewWindow != window)
-        {
-            return;
-        }
-        previewWindow = null;
-        if (window.Content is Grid host)
-        {
-            host.Children.Remove(PreviewCard);
-            window.Content = null;
-        }
-        if (previewWindowForShutdown || stopped)
-        {
-            return;
-        }
-        bool hidden = previewDockHiddenOnClose;
-        previewDockHiddenOnClose = false;
-        BrowserLayout.Children.Insert(
-            Math.Clamp(previewCardLayoutIndex, 0, BrowserLayout.Children.Count),
-            PreviewCard);
-        if (hidden)
-        {
-            PreviewCard.Visibility = Visibility.Collapsed;
-        }
-        // Restores grid row/column/span, size and margin for the dock
-        // that was active before popping out.
-        ApplyPreviewDock();
-    }
-
-    /// <summary>Main window is closing for real: take the pop-out with it.</summary>
-    internal void ClosePreviewWindowForShutdown()
-    {
-        if (previewWindow is { } window)
-        {
-            previewWindowForShutdown = true;
-            window.Close();
-        }
-    }
-
     // Card-scoped keys: this only fires while focus is inside the card,
     // so columns, the editor, search and the terminal keep their keys.
     // The text page never coexists with a player, so I/O and arrows here
     // cannot eat typing.
     private async void PreviewCardKeyDown(object sender, KeyRoutedEventArgs args)
     {
-        // Ctrl+S is a main-window accelerator, so it does not reach the
-        // popped-out viewer; save the inline page from the card itself.
-        // (Docked, the accelerator may also fire; saving twice is a no-op
-        // once the buffer is clean.)
+        // Ctrl+S from inside the card saves the inline page even when
+        // focus is on a tab or button rather than the page itself (the
+        // main-window accelerator only routes to the page when it has
+        // focus). Both firing is a no-op once the buffer is clean.
         if (args.Key == Windows.System.VirtualKey.S &&
             InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Control)
                 .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down) &&
@@ -1065,21 +944,26 @@ public sealed partial class BrowserPane
         {
             return;
         }
-        // Only a changed selection browses. Re-renders with the same
-        // selection must not yank the viewer off a pinned tab, and the
-        // file hidden with the x stays hidden until tapped again or a
-        // different previewable file is selected.
+        // Only a changed selection opens/activates a tab. Re-renders with
+        // the same selection must not yank the viewer off the active tab,
+        // and the file hidden with the x stays hidden until tapped again
+        // or a different previewable file is selected. Ctrl/Shift
+        // multi-select never opens tabs; recording the path here keeps a
+        // later render (modifier released) from opening it belatedly,
+        // while a plain tap on it still opens its tab explicitly.
         if (LocalPaths.Comparer.Equals(lastSelectedPreviewPath, path))
         {
             return;
         }
         lastSelectedPreviewPath = path;
-        if (LocalPaths.Comparer.Equals(previewDismissedPath, path))
+        if (ModifierDown(Windows.System.VirtualKey.Control) ||
+            ModifierDown(Windows.System.VirtualKey.Shift) ||
+            LocalPaths.Comparer.Equals(previewDismissedPath, path))
         {
             return;
         }
         previewDismissedPath = null;
-        ShowBrowsePreview(path);
+        OpenViewerTab(path);
     }
 
     private async void OpenPreviewDefault(object sender, DoubleTappedRoutedEventArgs args)
@@ -1102,8 +986,7 @@ public sealed partial class BrowserPane
     {
         if (previewPath is not { } path) return;
         // The tab bar has its own clicks; no file menu over it.
-        if (IsWithin(args.OriginalSource, PreviewTabs) ||
-            IsWithin(args.OriginalSource, PreviewPinButton))
+        if (IsWithin(args.OriginalSource, PreviewTabs))
         {
             return;
         }
@@ -1129,8 +1012,7 @@ public sealed partial class BrowserPane
         // cycles files, unless another control (the volume slider) already
         // used it.
         if (args.Handled || IsWithin(args.OriginalSource, PreviewText) ||
-            IsWithin(args.OriginalSource, PreviewTabs) ||
-            IsWithin(args.OriginalSource, PreviewPinButton))
+            IsWithin(args.OriginalSource, PreviewTabs))
         {
             return;
         }
@@ -1195,12 +1077,11 @@ public sealed partial class BrowserPane
     private void BrowseMediaWithWheelCore(PointerRoutedEventArgs args)
     {
         var wheel = args.GetCurrentPoint(PreviewCard).Properties;
-        // Wheel cycling is a browse-slot behavior; a pinned tab stays put
-        // (text scrolling and PDF page flips are handled before this).
-        if (wheel.IsHorizontalMouseWheel || wheel.MouseWheelDelta == 0 || IsTransferring ||
-            activePinnedPath is not null ||
-            previewPath is not { } path || navigation.Active is not { } active || HasRequest(active) ||
-            !LocalPaths.Comparer.Equals(navigation.FocusedItem, path) || !navigation.Selected.Contains(path))
+        // Wheel cycling browses within the active tab (the tab retitles
+        // to the cycled-to file), whatever tab that is; it does not need
+        // the shown file to be the column selection.
+        if (wheel.IsHorizontalMouseWheel || wheel.MouseWheelDelta == 0 ||
+            IsTransferring || previewPath is not { } path)
         {
             return;
         }
@@ -1216,33 +1097,79 @@ public sealed partial class BrowserPane
             return;
         }
 
-        FolderColumn column = panes[active];
-        int current = 0;
-        while (current < column.Rows.Count && !LocalPaths.Comparer.Equals(column.Rows[current].Entry.Path, path))
-        {
-            current++;
-        }
-        if (current == column.Rows.Count)
-        {
-            return;
-        }
-
         string? parent = Path.GetDirectoryName(path);
         // One mixed sequence: images, video, audio and text in list order.
         // Entries that must be skipped get a blank name, which never classifies.
-        string[] names = column.Rows.Select(row =>
-            IsPreviewable(row.Entry) &&
-            LocalPaths.Comparer.Equals(Path.GetDirectoryName(row.Entry.Path), parent)
-                ? row.Entry.Name : "").ToArray();
-        int targetIndex = PreviewFiles.Step(names, current, direction, steps);
-        BrowserRow? target = targetIndex >= 0 ? column.Rows[targetIndex] : null;
-        if (target is not null)
+        // Prefer the active column, then any column listing this file.
+        IEnumerable<FolderColumn> columns = navigation.Active is { } active &&
+                panes.TryGetValue(active, out FolderColumn? activeColumn)
+            ? panes.Values.Prepend(activeColumn).Distinct()
+            : panes.Values;
+        foreach (FolderColumn column in columns)
         {
+            int current = -1;
+            for (int i = 0; i < column.Rows.Count; i++)
+            {
+                if (LocalPaths.Comparer.Equals(column.Rows[i].Entry.Path, path))
+                {
+                    current = i;
+                    break;
+                }
+            }
+            if (current < 0)
+            {
+                continue;
+            }
+            string[] names = column.Rows.Select(row =>
+                IsPreviewable(row.Entry) &&
+                LocalPaths.Comparer.Equals(Path.GetDirectoryName(row.Entry.Path), parent)
+                    ? row.Entry.Name : "").ToArray();
+            int targetIndex = PreviewFiles.Step(names, current, direction, steps);
+            if (targetIndex < 0)
+            {
+                return;
+            }
+            BrowserRow target = column.Rows[targetIndex];
+            // Keep column selection with the viewer, like before.
+            SetActive(column.Navigation);
             SelectOnly(column, target);
             navigation.Focus(target.Entry.Path);
-            UpdateImagePreview(active);
+            ChangeActiveViewerTab(target.Entry.Path);
             column.List.ScrollIntoView(target);
             ScheduleRender();
+            return;
+        }
+
+        // No column lists it (tab from a folder no longer open): cycle the
+        // folder's previewable files by name, selection untouched.
+        if (parent is null)
+        {
+            return;
+        }
+        string[] files;
+        try
+        {
+            files = Directory.GetFiles(parent)
+                .OrderBy(file => Path.GetFileName(file), StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+        }
+        catch (Exception error) when (IsFileError(error))
+        {
+            return;
+        }
+        int index = Array.FindIndex(files,
+            file => LocalPaths.Comparer.Equals(file, path));
+        if (index < 0)
+        {
+            return;
+        }
+        string[] fileNames = files.Select(file =>
+            PreviewFiles.IsPreviewable(Path.GetFileName(file))
+                ? Path.GetFileName(file) : "").ToArray();
+        int targetFile = PreviewFiles.Step(fileNames, index, direction, steps);
+        if (targetFile >= 0)
+        {
+            ChangeActiveViewerTab(files[targetFile]);
         }
     }
 
@@ -1334,12 +1261,9 @@ public sealed partial class BrowserPane
             PreviewMedia.SetMediaPlayer(player);
             PreviewMedia.Visibility = Visibility.Visible;
             previewMediaDetailsWide = true;
-            if (PreviewPoppedOut || previewDock == PreviewDock.Bottom)
+            if (previewDock == PreviewDock.Bottom)
             {
-                if (!PreviewPoppedOut)
-                {
-                    PreviewCard.MinHeight = 169;
-                }
+                PreviewCard.MinHeight = 169;
                 PreviewDetailsColumn.Width = new GridLength(302);
             }
             UpdatePreviewMediaNeighbors();
@@ -1358,7 +1282,7 @@ public sealed partial class BrowserPane
     {
         PreviewMedia.Visibility = PreviewPlaybackControls.Visibility = Visibility.Collapsed;
         previewMediaDetailsWide = false;
-        if (PreviewPoppedOut || previewDock == PreviewDock.Bottom)
+        if (previewDock == PreviewDock.Bottom)
         {
             PreviewCard.MinHeight = 0;
             PreviewDetailsColumn.Width = new GridLength(1, GridUnitType.Star);
@@ -1512,8 +1436,8 @@ public sealed partial class BrowserPane
         PlayAdjacentPreviewMedia(1);
 
     /// <summary>Jump to the next/previous audio-or-video file in the shown
-    /// file's folder and play it. The target loads in the browse slot, so
-    /// a pinned media tab stays pinned. No wrap at the ends.</summary>
+    /// file's folder and play it. The active tab changes to the target in
+    /// place, like wheel cycling. No wrap at the ends.</summary>
     private void PlayAdjacentPreviewMedia(int direction)
     {
         if (previewPath is not { } path || IsTransferring)
@@ -1542,7 +1466,7 @@ public sealed partial class BrowserPane
         previewDismissedPath = null;
         lastSelectedPreviewPath = target;
         previewPlayWhenOpenedPath = target;
-        ShowBrowsePreview(target);
+        ChangeActiveViewerTab(target);
         ScheduleRender();
     }
 
@@ -1609,7 +1533,7 @@ public sealed partial class BrowserPane
                 column);
         }
 
-        // No column lists it (e.g. pinned from a folder no longer open):
+        // No column lists it (e.g. a tab from a folder no longer open):
         // folder listing order by name.
         string[] files;
         try
@@ -1838,16 +1762,10 @@ public sealed partial class BrowserPane
         {
             ShowNotice($"Unsaved changes to {document.Name} are kept. Select the file again to save them.");
         }
+        // Tabs are kept; clicking a file reopens the viewer on its tab.
         previewDismissedPath = previewPath;
         previewPath = null;
         LoadImagePreview(null);
-        if (PreviewPoppedOut)
-        {
-            // x while popped out docks the viewer back, hidden; the
-            // dismissed-path rules above are unchanged.
-            previewDockHiddenOnClose = true;
-            previewWindow!.Close();
-        }
     }
 
     private async void LoadImagePreview(string? path)
@@ -1856,12 +1774,6 @@ public sealed partial class BrowserPane
         if (!LocalPaths.Comparer.Equals(previewPlayWhenOpenedPath, path))
         {
             previewPlayWhenOpenedPath = null;
-        }
-        if (previewWindow is { } window)
-        {
-            window.Title = path is { } shown
-                ? $"{Path.GetFileName(shown)} \u2014 F-2"
-                : "Viewer \u2014 F-2";
         }
         // Keep the outgoing text file's caret/scroll before replacing it.
         CaptureTextPosition(save: true);

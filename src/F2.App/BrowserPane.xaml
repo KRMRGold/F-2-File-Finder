@@ -270,25 +270,13 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
-                <!-- Pinned viewer tabs plus one browse slot: browsing files
-                     fills the browse tab, pinned tabs stay put. The pin
-                     button toggles the shown file as a pinned tab. -->
-                <Grid ColumnSpacing="4">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <ScrollViewer HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto"
-                                  VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
-                        <StackPanel x:Name="PreviewTabs" Orientation="Horizontal" Spacing="4" />
-                    </ScrollViewer>
-                    <ToggleButton x:Name="PreviewPinButton" Grid.Column="1" Width="27" Height="27"
-                                  MinWidth="0" MinHeight="0" Padding="0" Click="TogglePreviewPin"
-                                  ToolTipService.ToolTip="Pin this file as a tab"
-                                  AutomationProperties.Name="Pin this file as a tab">
-                        <FontIcon Glyph="&#xE718;" FontSize="12" />
-                    </ToggleButton>
-                </Grid>
+                <!-- Normal viewer tabs, like the terminal's: clicking a
+                     previewable file opens/activates its tab, wheel and
+                     play next/previous retitle the active tab. -->
+                <ScrollViewer HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto"
+                              VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
+                    <StackPanel x:Name="PreviewTabs" Orientation="Horizontal" Spacing="4" />
+                </ScrollViewer>
             <Grid x:Name="PreviewCardGrid" Grid.Row="1" ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition x:Name="PreviewMediaColumn" Width="2*" />
@@ -494,11 +482,6 @@
                                                      Click="DockPreviewRight" />
                             </MenuFlyout>
                         </Button.Flyout>
-                    </Button>
-                    <Button x:Name="PreviewPopOutButton" Style="{StaticResource ToolbarIcon}"
-                            Click="TogglePreviewPopOut" ToolTipService.ToolTip="Pop out viewer"
-                            AutomationProperties.Name="Pop out viewer">
-                        <FontIcon x:Name="PreviewPopOutIcon" Glyph="&#xE8A7;" FontSize="12" />
                     </Button>
                     <Button Style="{StaticResource ToolbarIcon}"
                             Click="HideImagePreview" ToolTipService.ToolTip="Hide preview" AutomationProperties.Name="Hide preview">

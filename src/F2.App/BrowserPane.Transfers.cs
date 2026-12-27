@@ -266,21 +266,19 @@ public sealed partial class BrowserPane
                 inlineBuffers[moved] = buffer;
             }
         }
-        // Pinned viewer tabs and remembered text positions follow the file.
+        // Viewer tabs and remembered text positions follow the file.
         bool viewerMoved = false;
-        for (int i = 0; i < pinnedViewerTabs.Count; i++)
+        for (int i = 0; i < viewerTabs.Count; i++)
         {
-            string moved = LocalPaths.RebaseMovedPath(pinnedViewerTabs[i], path, destination);
-            if (!LocalPaths.Comparer.Equals(moved, pinnedViewerTabs[i]))
+            string moved = LocalPaths.RebaseMovedPath(viewerTabs[i], path, destination);
+            if (!LocalPaths.Comparer.Equals(moved, viewerTabs[i]))
             {
-                pinnedViewerTabs[i] = moved;
+                viewerTabs[i] = moved;
                 viewerMoved = true;
             }
         }
         string? Rebase(string? candidate) => candidate is null
             ? null : LocalPaths.RebaseMovedPath(candidate, path, destination);
-        browsePreviewPath = Rebase(browsePreviewPath);
-        activePinnedPath = Rebase(activePinnedPath);
         previewDismissedPath = Rebase(previewDismissedPath);
         lastSelectedPreviewPath = Rebase(lastSelectedPreviewPath);
         textPositionPath = Rebase(textPositionPath);

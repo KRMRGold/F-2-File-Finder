@@ -346,7 +346,6 @@ public sealed partial class MainWindow : Window
                          !Browser.HasDirtyInlineBuffers && !Browser.HasRunningTerminalSessions))
         {
             Browser.CloseTerminalWindowForShutdown();
-            Browser.ClosePreviewWindowForShutdown();
             return;
         }
 
@@ -400,7 +399,6 @@ public sealed partial class MainWindow : Window
 
             canClose = true;
             Browser.CloseTerminalWindowForShutdown();
-            Browser.ClosePreviewWindowForShutdown();
             Close();
         }
         finally

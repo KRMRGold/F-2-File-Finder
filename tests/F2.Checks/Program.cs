@@ -876,20 +876,32 @@ try
     Check(Workspaces.Matches(savedWorkspaces[0], savedWorkspaces[0].Columns, 1) &&
           !Workspaces.Matches(savedWorkspaces[0], savedWorkspaces[0].Columns, 0),
         "Workspace match needs the same columns, sorts, and active index");
-    // Viewer tabs: pinned paths round-trip in order, duplicates dropped.
-    var pinnedTabs = new[] { note, other };
-    Check(ViewerTabs.DeserializeTabs(ViewerTabs.SerializeTabs(pinnedTabs))
-              .SequenceEqual(pinnedTabs),
-        "Pinned viewer tabs round-trip through JSON in order");
-    Check(ViewerTabs.DeserializeTabs("not json").Count == 0 &&
-          ViewerTabs.DeserializeTabs(null).Count == 0 &&
-          ViewerTabs.DeserializeTabs("{\"nope\":1}").Count == 0 &&
-          ViewerTabs.DeserializeTabs("[1, \"\", null]").Count == 0,
+    // Viewer tabs: paths + active index round-trip in order.
+    var viewerTabPaths = new[] { note, other };
+    ViewerTabState tabState = ViewerTabs.DeserializeTabs(
+        ViewerTabs.SerializeTabs(viewerTabPaths, activeIndex: 1));
+    Check(tabState.Paths.SequenceEqual(viewerTabPaths) && tabState.ActiveIndex == 1,
+        "Viewer tabs and active index round-trip through JSON in order");
+    // The pre-0.41 pinned-tabs format (bare array) still reads as tabs.
+    ViewerTabState migrated = ViewerTabs.DeserializeTabs(
+        System.Text.Json.JsonSerializer.Serialize(viewerTabPaths));
+    Check(migrated.Paths.SequenceEqual(viewerTabPaths) && migrated.ActiveIndex == 0,
+        "Old pinned-tab JSON migrates to normal tabs, first active");
+    Check(ViewerTabs.DeserializeTabs("not json").Paths.Count == 0 &&
+          ViewerTabs.DeserializeTabs(null).Paths.Count == 0 &&
+          ViewerTabs.DeserializeTabs("{\"nope\":1}").Paths.Count == 0 &&
+          ViewerTabs.DeserializeTabs("[1, \"\", null]").Paths.Count == 0 &&
+          ViewerTabs.DeserializeTabs("not json").ActiveIndex == -1,
         "Corrupt viewer tab JSON yields no tabs instead of throwing");
+    ViewerTabState deduped = ViewerTabs.DeserializeTabs(
+        ViewerTabs.SerializeTabs([note, note.ToUpperInvariant(), other], activeIndex: 2));
+    Check(deduped.Paths.SequenceEqual(viewerTabPaths) && deduped.ActiveIndex == 1,
+        "Duplicate viewer tabs are dropped on read, active follows its file");
     Check(ViewerTabs.DeserializeTabs(
-              ViewerTabs.SerializeTabs([note, note.ToUpperInvariant(), other]))
-              .SequenceEqual(pinnedTabs),
-        "Duplicate pinned viewer tabs are dropped, first wins");
+              ViewerTabs.SerializeTabs(viewerTabPaths, activeIndex: 9)).ActiveIndex == 1 &&
+          ViewerTabs.DeserializeTabs(
+              ViewerTabs.SerializeTabs([], activeIndex: 0)).ActiveIndex == -1,
+        "Viewer tab active index is clamped to the tabs that exist");
     // Text positions: round-trip, corrupt entries skipped, cap enforced.
     var positions = new[]
     {
