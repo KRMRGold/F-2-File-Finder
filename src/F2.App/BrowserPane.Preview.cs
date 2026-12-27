@@ -1575,9 +1575,10 @@ public sealed partial class BrowserPane
     private void BrowseMediaWithWheel(object sender, PointerRoutedEventArgs args)
     {
         // Wheel over the text page scrolls the text itself, exactly like
-        // the editor; wheel over a PDF page flips its pages. Wheel on the
-        // left/right black strips beside the content, or over the details,
-        // cycles files; the top/bottom letterbox does not.
+        // the editor; wheel over a PDF page flips its pages. Wheel over
+        // image/video/audio content, on the left/right black strips
+        // beside the content, or over the details cycles files; the
+        // top/bottom letterbox does not.
         if (args.Handled || IsWithin(args.OriginalSource, PreviewText) ||
             IsWithin(args.OriginalSource, PreviewTabBar))
         {
@@ -1606,8 +1607,8 @@ public sealed partial class BrowserPane
         }
         if (!IsWheelCycleZone(args))
         {
-            // Top/bottom letterbox, over the content itself, card padding:
-            // no cycling. Consume so nothing behind the card scrolls.
+            // Top/bottom letterbox or card padding: no cycling. Consume
+            // so nothing behind the card scrolls.
             args.Handled = true;
             previewWheelDelta = 0;
             return;
@@ -1615,11 +1616,14 @@ public sealed partial class BrowserPane
         BrowseMediaWithWheelCore(args);
     }
 
-    // Wheel file-cycling lives only on the left/right black strips beside
-    // the content and over the details panel. The black above/below the
-    // content (letterbox), the content itself, and the card padding
-    // around the tab bar do not cycle (Alex: the top area definitely
-    // should not).
+    // Wheel file-cycling zones: over the details panel; on the
+    // left/right black strips beside the content (level with it); and,
+    // for image/video/audio, over the content itself - a video filling
+    // the pop-out frame has no strips, so the center must cycle. Text
+    // and PDF centers keep their own wheel (scroll text / flip pages,
+    // handled before this gate). The black above/below the content
+    // (letterbox, corners included) and the card padding around the
+    // tab bar never cycle (Alex: the top area definitely should not).
     private bool IsWheelCycleZone(PointerRoutedEventArgs args)
     {
         var point = args.GetCurrentPoint(PreviewCard).Position;
@@ -1641,7 +1645,15 @@ public sealed partial class BrowserPane
             // the whole frame cycles, as before.
             return true;
         }
-        return point.X < content.Left || point.X > content.Right;
+        if (point.Y < content.Top || point.Y > content.Bottom)
+        {
+            // Top/bottom letterbox.
+            return false;
+        }
+        bool centerCycles = PreviewTextFrame.Visibility != Visibility.Visible &&
+            pdfDocument is null;
+        return centerCycles ||
+            point.X < content.Left || point.X > content.Right;
     }
 
     // The rendered content rectangle in card coordinates: the text page,
