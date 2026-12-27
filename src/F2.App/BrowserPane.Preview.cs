@@ -713,7 +713,7 @@ public sealed partial class BrowserPane
             PreviewDetailsColumn.MinWidth = 216;
             PreviewDetailsColumn.Width = previewMediaDetailsWide
                 ? new GridLength(302) : new GridLength(1, GridUnitType.Star);
-            PreviewButtonsColumn.Width = GridLength.Auto;
+            PreviewButtonsColumn.Width = new GridLength(0);
             PreviewMediaRow.Height = new GridLength(1, GridUnitType.Star);
             PreviewDetailsRow.Height = new GridLength(0);
             Grid.SetRow(PreviewMediaFrame, 0);
@@ -723,9 +723,6 @@ public sealed partial class BrowserPane
             Grid.SetColumn(PreviewDetails, 1);
             Grid.SetColumnSpan(PreviewDetails, 1);
             PreviewDetails.VerticalAlignment = VerticalAlignment.Center;
-            Grid.SetRow(PreviewCardButtons, 0);
-            Grid.SetColumn(PreviewCardButtons, 2);
-            Grid.SetColumnSpan(PreviewCardButtons, 1);
         }
         else
         {
@@ -738,8 +735,8 @@ public sealed partial class BrowserPane
             PreviewCard.Margin = previewDock == PreviewDock.Left
                 ? new Thickness(0, 0, 4, 0) : new Thickness(4, 0, 0, 0);
 
-            // Tall card: media on top, details underneath, buttons over the
-            // media's top-right corner.
+            // Tall card: media on top, details underneath. Card buttons
+            // live in the tab/header row in every dock.
             PreviewMediaColumn.Width = new GridLength(1, GridUnitType.Star);
             PreviewDetailsColumn.MinWidth = 0;
             PreviewDetailsColumn.Width = GridLength.Auto;
@@ -753,9 +750,6 @@ public sealed partial class BrowserPane
             Grid.SetColumn(PreviewDetails, 0);
             Grid.SetColumnSpan(PreviewDetails, 3);
             PreviewDetails.VerticalAlignment = VerticalAlignment.Top;
-            Grid.SetRow(PreviewCardButtons, 0);
-            Grid.SetColumn(PreviewCardButtons, 0);
-            Grid.SetColumnSpan(PreviewCardButtons, 3);
         }
         UpdatePreviewResizeThumbs();
     }
