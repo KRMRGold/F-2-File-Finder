@@ -354,8 +354,10 @@
                                 ToolTipService.ToolTip="Next page (scroll over the page)"
                                 AutomationProperties.Name="Next PDF page" />
                     </StackPanel>
-                    <Grid x:Name="PreviewPlaybackControls" Visibility="Collapsed" ColumnSpacing="5">
+                    <Grid x:Name="PreviewPlaybackControls" Visibility="Collapsed" ColumnSpacing="4">
                         <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="Auto" />
@@ -364,20 +366,32 @@
                         </Grid.ColumnDefinitions>
                         <Button x:Name="PreviewPlay" Width="46" Content="Play" Click="TogglePreviewPlayback"
                                 Height="27" MinHeight="0" Padding="5,0" FontSize="12" IsEnabled="False" />
-                        <Button x:Name="PreviewSkipBack" Grid.Column="1" Content="-10s" Click="SkipPreviewBack"
+                        <Button x:Name="PreviewPreviousMedia" Grid.Column="1" Style="{StaticResource ToolbarIcon}"
+                                Click="PlayPreviousPreviewMedia" IsEnabled="False"
+                                ToolTipService.ToolTip="Play previous audio/video in folder"
+                                AutomationProperties.Name="Play previous in folder">
+                            <FontIcon Glyph="&#xE892;" FontSize="12" />
+                        </Button>
+                        <Button x:Name="PreviewSkipBack" Grid.Column="2" Content="-10s" Click="SkipPreviewBack"
                                 Height="27" MinHeight="0" Padding="5,0" FontSize="12" IsEnabled="False"
                                 ToolTipService.ToolTip="Back 10 seconds (Left arrow: 5 seconds)"
                                 AutomationProperties.Name="Back 10 seconds" />
-                        <Button x:Name="PreviewSkipForward" Grid.Column="2" Content="+10s" Click="SkipPreviewForward"
+                        <Button x:Name="PreviewSkipForward" Grid.Column="3" Content="+10s" Click="SkipPreviewForward"
                                 Height="27" MinHeight="0" Padding="5,0" FontSize="12" IsEnabled="False"
                                 ToolTipService.ToolTip="Forward 10 seconds (Right arrow: 5 seconds)"
                                 AutomationProperties.Name="Forward 10 seconds" />
+                        <Button x:Name="PreviewNextMedia" Grid.Column="4" Style="{StaticResource ToolbarIcon}"
+                                Click="PlayNextPreviewMedia" IsEnabled="False"
+                                ToolTipService.ToolTip="Play next audio/video in folder"
+                                AutomationProperties.Name="Play next in folder">
+                            <FontIcon Glyph="&#xE893;" FontSize="12" />
+                        </Button>
                         <!-- Loop region handles ride on the seek bar itself:
                              drag either inward to loop that stretch, back to
                              the ends for the whole file. The overlay canvas
                              has no background, so only the narrow handles
                              take clicks; seeking elsewhere is untouched. -->
-                        <Grid x:Name="PreviewSeekHost" Grid.Column="3" Height="40" Margin="7,0,0,0"
+                        <Grid x:Name="PreviewSeekHost" Grid.Column="5" Height="40" Margin="7,0,0,0"
                               SizeChanged="PreviewSeekHostSizeChanged">
                             <Slider x:Name="PreviewSeek" MinWidth="0" Height="27" VerticalAlignment="Top"
                                     Minimum="0" Maximum="1" StepFrequency="0.1" IsThumbToolTipEnabled="False"
@@ -410,7 +424,7 @@
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             </Canvas>
                         </Grid>
-                        <TextBlock x:Name="PreviewTime" Grid.Column="4" FontSize="11" VerticalAlignment="Center"
+                        <TextBlock x:Name="PreviewTime" Grid.Column="6" FontSize="11" VerticalAlignment="Center"
                                    ToolTipService.ToolTip="Elapsed / total time" />
                     </Grid>
                     <StackPanel Orientation="Horizontal" Spacing="4"
@@ -480,6 +494,11 @@
                                                      Click="DockPreviewRight" />
                             </MenuFlyout>
                         </Button.Flyout>
+                    </Button>
+                    <Button x:Name="PreviewPopOutButton" Style="{StaticResource ToolbarIcon}"
+                            Click="TogglePreviewPopOut" ToolTipService.ToolTip="Pop out viewer"
+                            AutomationProperties.Name="Pop out viewer">
+                        <FontIcon x:Name="PreviewPopOutIcon" Glyph="&#xE8A7;" FontSize="12" />
                     </Button>
                     <Button Style="{StaticResource ToolbarIcon}"
                             Click="HideImagePreview" ToolTipService.ToolTip="Hide preview" AutomationProperties.Name="Hide preview">

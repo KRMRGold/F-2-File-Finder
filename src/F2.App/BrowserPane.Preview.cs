@@ -115,6 +115,20 @@ public sealed partial class BrowserPane
     private double previewBottomHeight = 201;
     private bool previewMediaDetailsWide;
 
+    // Play next/previous (and autoplay advance) load the target in the
+    // browse slot and start it even when Autoplay is off; the path ties
+    // the request to that file so switching away cancels it.
+    private string? previewPlayWhenOpenedPath;
+
+    // Pop-out: the same PreviewCard element is reparented into its own
+    // Window (like the terminal panel), so tabs, inline buffer/caret,
+    // media playback and PDF state survive. Not remembered on restart.
+    private Window? previewWindow;
+    private int previewCardLayoutIndex = -1;
+    private bool previewDockHiddenOnClose;
+    private bool previewWindowForShutdown;
+    private bool PreviewPoppedOut => previewWindow is not null;
+
     /// <summary>Set by MainWindow: is this file open in an editor tab?</summary>
     internal Func<string, bool>? IsOpenInEditorTab { get; set; }
 
@@ -179,6 +193,12 @@ public sealed partial class BrowserPane
         previewDismissedPath = null;
         lastSelectedPreviewPath = path;
         ShowBrowsePreview(path);
+        if (PreviewPoppedOut)
+        {
+            // Explicit double-click/Enter: the caret goes in the page, so
+            // the pop-out comes forward to receive it.
+            previewWindow!.Activate();
+        }
         DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
         {
             if (LocalPaths.Comparer.Equals(previewPath, path) &&
@@ -197,7 +217,15 @@ public sealed partial class BrowserPane
         previewRightClickSuppressed = false;
         previewDismissedPath = null;
         lastSelectedPreviewPath = path;
+        // Clicking files in the main window updates a popped-out viewer
+        // without stealing focus; only a hidden viewer comes forward.
+        bool bringForward = PreviewPoppedOut &&
+            PreviewCard.Visibility != Visibility.Visible;
         ShowBrowsePreview(path);
+        if (bringForward)
+        {
+            previewWindow!.Activate();
+        }
     }
 
     /// <summary>Show a file in the browse slot, activating that tab. The
@@ -622,6 +650,10 @@ public sealed partial class BrowserPane
 
     private void SetPreviewDock(PreviewDock dock)
     {
+        if (PreviewPoppedOut)
+        {
+            return;
+        }
         previewDock = dock;
         ApplyPreviewDock();
         SavePreviewDock();
@@ -629,8 +661,16 @@ public sealed partial class BrowserPane
 
     private void ApplyPreviewDock()
     {
-        bool side = previewDock != PreviewDock.Bottom;
+        // Popped out, the card uses the wide layout in its own window and
+        // takes no space in the main window; previewDock is kept as-is so
+        // docking back restores the exact previous position and sizes.
+        bool popped = PreviewPoppedOut;
+        bool side = !popped && previewDock != PreviewDock.Bottom;
         bool visible = PreviewCard.Visibility == Visibility.Visible;
+        PreviewDockButton.IsEnabled = !popped;
+        string popTip = popped ? "Dock viewer back" : "Pop out viewer";
+        ToolTipService.SetToolTip(PreviewPopOutButton, popTip);
+        AutomationProperties.SetName(PreviewPopOutButton, popTip);
 
         PreviewDockBottom.IsChecked = previewDock == PreviewDock.Bottom;
         PreviewDockLeft.IsChecked = previewDock == PreviewDock.Left;
@@ -653,9 +693,9 @@ public sealed partial class BrowserPane
             ? Math.Min(previewSideWidth, Math.Max(280, BrowserLayout.ActualWidth - 320))
             : previewSideWidth;
         PreviewLeftColumn.Width = new GridLength(
-            previewDock == PreviewDock.Left && visible ? sideWidth : 0);
+            !popped && previewDock == PreviewDock.Left && visible ? sideWidth : 0);
         PreviewRightColumn.Width = new GridLength(
-            previewDock == PreviewDock.Right && visible ? sideWidth : 0);
+            !popped && previewDock == PreviewDock.Right && visible ? sideWidth : 0);
 
         if (!side)
         {
@@ -663,9 +703,9 @@ public sealed partial class BrowserPane
             Grid.SetColumn(PreviewCard, 0);
             Grid.SetColumnSpan(PreviewCard, 3);
             PreviewCard.Width = double.NaN;
-            PreviewCard.Height = previewBottomHeight;
-            PreviewCard.Margin = new Thickness(0, 4, 0, 0);
-            PreviewCard.MinHeight = previewMediaDetailsWide ? 169 : 0;
+            PreviewCard.Height = popped ? double.NaN : previewBottomHeight;
+            PreviewCard.Margin = popped ? new Thickness(0) : new Thickness(0, 4, 0, 0);
+            PreviewCard.MinHeight = !popped && previewMediaDetailsWide ? 169 : 0;
 
             PreviewMediaColumn.Width = new GridLength(2, GridUnitType.Star);
             PreviewDetailsColumn.MinWidth = 216;
@@ -720,7 +760,7 @@ public sealed partial class BrowserPane
 
     private void UpdatePreviewResizeThumbs()
     {
-        bool visible = PreviewCard.Visibility == Visibility.Visible;
+        bool visible = PreviewCard.Visibility == Visibility.Visible && !PreviewPoppedOut;
         PreviewResizeThumb.Visibility = visible && previewDock == PreviewDock.Bottom
             ? Visibility.Visible : Visibility.Collapsed;
         bool side = visible && previewDock != PreviewDock.Bottom;
@@ -754,12 +794,120 @@ public sealed partial class BrowserPane
         SavePreviewDock();
     }
 
+    // --- Viewer pop-out (same pattern as the terminal panel) ---
+
+    private void TogglePreviewPopOut(object sender, RoutedEventArgs args)
+    {
+        if (PreviewPoppedOut)
+        {
+            previewWindow!.Close(); // Closed handler docks it back, visible.
+        }
+        else
+        {
+            PopOutPreview();
+        }
+    }
+
+    private void PopOutPreview()
+    {
+        if (PreviewPoppedOut || stopped ||
+            PreviewCard.Visibility != Visibility.Visible)
+        {
+            return;
+        }
+        bool caretInPage = InlinePageFocused;
+        // Remember z-order: the resize thumbs must stay above the card
+        // after docking back, so it cannot simply be re-added last.
+        previewCardLayoutIndex = BrowserLayout.Children.IndexOf(PreviewCard);
+        BrowserLayout.Children.Remove(PreviewCard);
+        var host = new Grid { Padding = new Thickness(8) };
+        host.Children.Add(PreviewCard);
+        var window = new Window
+        {
+            Title = previewPath is { } path
+                ? $"{Path.GetFileName(path)} \u2014 F-2"
+                : "Viewer \u2014 F-2",
+            Content = host,
+        };
+        window.AppWindow.Resize(new Windows.Graphics.SizeInt32(900, 640));
+        try
+        {
+            window.AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "F-2.ico"));
+        }
+        catch (Exception error) when (IsFileError(error))
+        {
+            // The default icon is fine.
+        }
+        previewWindow = window;
+        window.Closed += (_, _) => DockPreview(window);
+        // Wide layout in the pop-out; main-window card space collapses.
+        ApplyPreviewDock();
+        window.Activate();
+        if (caretInPage)
+        {
+            PreviewText.Focus(FocusState.Programmatic);
+        }
+    }
+
+    private void DockPreview(Window window)
+    {
+        if (previewWindow != window)
+        {
+            return;
+        }
+        previewWindow = null;
+        if (window.Content is Grid host)
+        {
+            host.Children.Remove(PreviewCard);
+            window.Content = null;
+        }
+        if (previewWindowForShutdown || stopped)
+        {
+            return;
+        }
+        bool hidden = previewDockHiddenOnClose;
+        previewDockHiddenOnClose = false;
+        BrowserLayout.Children.Insert(
+            Math.Clamp(previewCardLayoutIndex, 0, BrowserLayout.Children.Count),
+            PreviewCard);
+        if (hidden)
+        {
+            PreviewCard.Visibility = Visibility.Collapsed;
+        }
+        // Restores grid row/column/span, size and margin for the dock
+        // that was active before popping out.
+        ApplyPreviewDock();
+    }
+
+    /// <summary>Main window is closing for real: take the pop-out with it.</summary>
+    internal void ClosePreviewWindowForShutdown()
+    {
+        if (previewWindow is { } window)
+        {
+            previewWindowForShutdown = true;
+            window.Close();
+        }
+    }
+
     // Card-scoped keys: this only fires while focus is inside the card,
     // so columns, the editor, search and the terminal keep their keys.
     // The text page never coexists with a player, so I/O and arrows here
     // cannot eat typing.
-    private void PreviewCardKeyDown(object sender, KeyRoutedEventArgs args)
+    private async void PreviewCardKeyDown(object sender, KeyRoutedEventArgs args)
     {
+        // Ctrl+S is a main-window accelerator, so it does not reach the
+        // popped-out viewer; save the inline page from the card itself.
+        // (Docked, the accelerator may also fire; saving twice is a no-op
+        // once the buffer is clean.)
+        if (args.Key == Windows.System.VirtualKey.S &&
+            InputKeyboardSource.GetKeyStateForCurrentThread(Windows.System.VirtualKey.Control)
+                .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down) &&
+            inlineDocument is not null)
+        {
+            args.Handled = true;
+            await SaveInlinePageAsync();
+            return;
+        }
         if (pdfDocument is not null)
         {
             if (args.Key == Windows.System.VirtualKey.PageDown)
@@ -1121,7 +1269,13 @@ public sealed partial class BrowserPane
             PreviewState.Text = "";
             PreviewPlay.IsEnabled = PreviewSkipBack.IsEnabled =
                 PreviewSkipForward.IsEnabled = true;
-            if (PreviewAutoplay.IsChecked == true) player.Play();
+            bool playWhenOpened = LocalPaths.Comparer.Equals(
+                previewPlayWhenOpenedPath, file.Path);
+            if (playWhenOpened)
+            {
+                previewPlayWhenOpenedPath = null;
+            }
+            if (PreviewAutoplay.IsChecked == true || playWhenOpened) player.Play();
             UpdatePreviewPlayback();
             LayoutLoopHandles();
         });
@@ -1140,17 +1294,34 @@ public sealed partial class BrowserPane
         });
         player.MediaEnded += (_, _) => DispatcherQueue.TryEnqueue(() =>
         {
-            // A region ending at the natural end (only the start handle
-            // moved) loops from here; the timer handles earlier ends.
-            if (previewPlayer != player || PreviewLoop.IsChecked != true ||
-                !PreviewLoopRegionActive)
+            // previewPlayer identity is the double-advance guard: the
+            // first advance replaces the player, so a second queued
+            // MediaEnded for the old one no-ops. The timer never advances.
+            if (previewPlayer != player)
             {
                 return;
             }
-            player.PlaybackSession.Position =
-                TimeSpan.FromSeconds(previewLoopStart ?? 0);
-            previewLastPosition = previewLoopStart ?? 0;
-            player.Play();
+            if (PreviewLoop.IsChecked == true)
+            {
+                // Loop (whole file or region) never advances. A region
+                // ending at the natural end (only the start handle moved)
+                // loops from here; the timer handles earlier ends.
+                if (!PreviewLoopRegionActive)
+                {
+                    return;
+                }
+                player.PlaybackSession.Position =
+                    TimeSpan.FromSeconds(previewLoopStart ?? 0);
+                previewLastPosition = previewLoopStart ?? 0;
+                player.Play();
+                return;
+            }
+            // Autoplay on: play the next audio/video in the folder.
+            // Autoplay off (or no next file): stop here, as before.
+            if (PreviewAutoplay.IsChecked == true)
+            {
+                PlayAdjacentPreviewMedia(1);
+            }
         });
         player.MediaFailed += (_, _) => DispatcherQueue.TryEnqueue(() =>
         {
@@ -1163,11 +1334,15 @@ public sealed partial class BrowserPane
             PreviewMedia.SetMediaPlayer(player);
             PreviewMedia.Visibility = Visibility.Visible;
             previewMediaDetailsWide = true;
-            if (previewDock == PreviewDock.Bottom)
+            if (PreviewPoppedOut || previewDock == PreviewDock.Bottom)
             {
-                PreviewCard.MinHeight = 169;
+                if (!PreviewPoppedOut)
+                {
+                    PreviewCard.MinHeight = 169;
+                }
                 PreviewDetailsColumn.Width = new GridLength(302);
             }
+            UpdatePreviewMediaNeighbors();
             PreviewTime.Text = MediaDisplay.PlaybackTime(TimeSpan.Zero, TimeSpan.Zero);
             PreviewPlaybackControls.Visibility = Visibility.Visible;
             player.Source = MediaSource.CreateFromStorageFile(file);
@@ -1183,11 +1358,12 @@ public sealed partial class BrowserPane
     {
         PreviewMedia.Visibility = PreviewPlaybackControls.Visibility = Visibility.Collapsed;
         previewMediaDetailsWide = false;
-        if (previewDock == PreviewDock.Bottom)
+        if (PreviewPoppedOut || previewDock == PreviewDock.Bottom)
         {
             PreviewCard.MinHeight = 0;
             PreviewDetailsColumn.Width = new GridLength(1, GridUnitType.Star);
         }
+        PreviewPreviousMedia.IsEnabled = PreviewNextMedia.IsEnabled = false;
         if (previewVolumeChanged)
         {
             SavePlaybackSetting(VolumeSetting, "volume", true, ((int)PreviewVolume.Value).ToString());
@@ -1325,6 +1501,139 @@ public sealed partial class BrowserPane
         player.PlaybackSession.Position = TimeSpan.FromSeconds(target);
         previewLastPosition = target;
         UpdatePreviewPlayback();
+    }
+
+    // --- Play next/previous audio or video in the folder ---
+
+    private void PlayPreviousPreviewMedia(object sender, RoutedEventArgs args) =>
+        PlayAdjacentPreviewMedia(-1);
+
+    private void PlayNextPreviewMedia(object sender, RoutedEventArgs args) =>
+        PlayAdjacentPreviewMedia(1);
+
+    /// <summary>Jump to the next/previous audio-or-video file in the shown
+    /// file's folder and play it. The target loads in the browse slot, so
+    /// a pinned media tab stays pinned. No wrap at the ends.</summary>
+    private void PlayAdjacentPreviewMedia(int direction)
+    {
+        if (previewPath is not { } path || IsTransferring)
+        {
+            return;
+        }
+        (string? previous, string? next, FolderColumn? column) =
+            PreviewMediaNeighbors(path);
+        string? target = direction > 0 ? next : previous;
+        if (target is null)
+        {
+            UpdatePreviewMediaNeighbors();
+            return;
+        }
+        // Keep column selection in sync when the target is listed, like
+        // wheel browsing does, so selection and viewer stay together.
+        BrowserRow? row = column?.Rows.FirstOrDefault(candidate =>
+            LocalPaths.Comparer.Equals(candidate.Entry.Path, target));
+        if (column is not null && row is not null)
+        {
+            SetActive(column.Navigation);
+            SelectOnly(column, row);
+            navigation.Focus(target);
+            column.List.ScrollIntoView(row);
+        }
+        previewDismissedPath = null;
+        lastSelectedPreviewPath = target;
+        previewPlayWhenOpenedPath = target;
+        ShowBrowsePreview(target);
+        ScheduleRender();
+    }
+
+    private void UpdatePreviewMediaNeighbors()
+    {
+        if (previewPath is not { } path ||
+            PreviewFiles.Classify(Path.GetFileName(path)) is not
+                (PreviewKind.Audio or PreviewKind.Video))
+        {
+            PreviewPreviousMedia.IsEnabled = PreviewNextMedia.IsEnabled = false;
+            return;
+        }
+        (string? previous, string? next, _) = PreviewMediaNeighbors(path);
+        PreviewPreviousMedia.IsEnabled = previous is not null;
+        PreviewNextMedia.IsEnabled = next is not null;
+    }
+
+    /// <summary>Previous/next audio-or-video neighbors of a file, in the
+    /// current column list order when a column lists its folder (the same
+    /// order wheel browsing uses), otherwise folder listing order by name.
+    /// Images, text and PDFs are skipped; ends do not wrap.</summary>
+    private (string? Previous, string? Next, FolderColumn? Column)
+        PreviewMediaNeighbors(string path)
+    {
+        string? parent = Path.GetDirectoryName(path);
+        if (parent is null)
+        {
+            return (null, null, null);
+        }
+        static bool IsMediaName(string name) =>
+            PreviewFiles.Classify(name) is PreviewKind.Audio or PreviewKind.Video;
+
+        // Prefer the active column, then any column listing this file.
+        IEnumerable<FolderColumn> columns = navigation.Active is { } active &&
+                panes.TryGetValue(active, out FolderColumn? activeColumn)
+            ? panes.Values.Prepend(activeColumn).Distinct()
+            : panes.Values;
+        foreach (FolderColumn column in columns)
+        {
+            int current = -1;
+            for (int i = 0; i < column.Rows.Count; i++)
+            {
+                if (LocalPaths.Comparer.Equals(column.Rows[i].Entry.Path, path))
+                {
+                    current = i;
+                    break;
+                }
+            }
+            if (current < 0)
+            {
+                continue;
+            }
+            // Reuse the wheel stepping: blank names never classify, so
+            // blanking everything that is not same-folder media gives the
+            // media-only sequence in list order.
+            string[] names = column.Rows.Select(row =>
+                IsPreviewable(row.Entry) && IsMediaName(row.Entry.Name) &&
+                LocalPaths.Comparer.Equals(Path.GetDirectoryName(row.Entry.Path), parent)
+                    ? row.Entry.Name : "").ToArray();
+            int previousIndex = PreviewFiles.Step(names, current, -1, 1);
+            int nextIndex = PreviewFiles.Step(names, current, 1, 1);
+            BrowserRow? RowAt(int index) => index >= 0 ? column.Rows[index] : null;
+            return (RowAt(previousIndex)?.Entry.Path, RowAt(nextIndex)?.Entry.Path,
+                column);
+        }
+
+        // No column lists it (e.g. pinned from a folder no longer open):
+        // folder listing order by name.
+        string[] files;
+        try
+        {
+            files = Directory.GetFiles(parent)
+                .OrderBy(file => Path.GetFileName(file), StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+        }
+        catch (Exception error) when (IsFileError(error))
+        {
+            return (null, null, null);
+        }
+        int index = Array.FindIndex(files,
+            file => LocalPaths.Comparer.Equals(file, path));
+        if (index < 0)
+        {
+            return (null, null, null);
+        }
+        string[] mediaNames = files.Select(file =>
+            IsMediaName(Path.GetFileName(file)) ? Path.GetFileName(file) : "").ToArray();
+        int previous = PreviewFiles.Step(mediaNames, index, -1, 1);
+        int next = PreviewFiles.Step(mediaNames, index, 1, 1);
+        return (previous >= 0 ? files[previous] : null,
+            next >= 0 ? files[next] : null, null);
     }
 
     private void SetPreviewSpeed(object sender, RoutedEventArgs args)
@@ -1532,10 +1841,28 @@ public sealed partial class BrowserPane
         previewDismissedPath = previewPath;
         previewPath = null;
         LoadImagePreview(null);
+        if (PreviewPoppedOut)
+        {
+            // x while popped out docks the viewer back, hidden; the
+            // dismissed-path rules above are unchanged.
+            previewDockHiddenOnClose = true;
+            previewWindow!.Close();
+        }
     }
 
     private async void LoadImagePreview(string? path)
     {
+        // A play-next request only applies to its own file.
+        if (!LocalPaths.Comparer.Equals(previewPlayWhenOpenedPath, path))
+        {
+            previewPlayWhenOpenedPath = null;
+        }
+        if (previewWindow is { } window)
+        {
+            window.Title = path is { } shown
+                ? $"{Path.GetFileName(shown)} \u2014 F-2"
+                : "Viewer \u2014 F-2";
+        }
         // Keep the outgoing text file's caret/scroll before replacing it.
         CaptureTextPosition(save: true);
         textPositionPath = null;
