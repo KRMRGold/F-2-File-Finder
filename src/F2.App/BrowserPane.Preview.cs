@@ -98,6 +98,7 @@ public sealed partial class BrowserPane
     private uint dragViewerTabPointerId;
     private double dragViewerTabStartX;
     private bool viewerTabDragging;
+    private bool dragViewerTabEscapeCancelled;
     private bool suppressViewerTabClick;
     private int dragViewerTabInsertIndex = -1;
     private List<(FrameworkElement Tab, FrameworkElement Close, double Left, double Width)> dragViewerTabSlots = [];
@@ -415,14 +416,23 @@ public sealed partial class BrowserPane
             tab.AddHandler(PointerMovedEvent, new PointerEventHandler(
                 (_, args) => TrackViewerTabDrag(tab, args)), handledEventsToo: true);
             tab.AddHandler(PointerReleasedEvent, new PointerEventHandler(
-                (_, args) => EndViewerTabDrag(tab, args, commit: true)), handledEventsToo: true);
+                (_, args) => EndViewerTabDrag(tab, args, commit: true, fromRelease: true)), handledEventsToo: true);
+            // PointerCanceled / PointerCaptureLost around release must
+            // COMMIT, not cancel: the ToggleButton's own pointer capture
+            // can be released (capture lost / canceled) before the
+            // PointerReleased handler runs, which used to throw the drop
+            // away - the tab followed the mouse but snapped back.
+            // Escape is the only explicit cancel (flag below). Commit is
+            // idempotent: the first finisher clears the drag state, any
+            // second event (release + capture lost) no-ops.
             tab.AddHandler(PointerCanceledEvent, new PointerEventHandler(
-                (_, args) => EndViewerTabDrag(tab, args, commit: false)), handledEventsToo: true);
+                (_, args) => EndViewerTabDrag(tab, args, commit: true)), handledEventsToo: true);
             tab.PointerCaptureLost += (_, args) =>
             {
-                if (viewerTabDragging && args.Pointer.PointerId == dragViewerTabPointerId)
+                if (viewerTabDragging && args.Pointer.PointerId == dragViewerTabPointerId &&
+                    !dragViewerTabEscapeCancelled)
                 {
-                    CancelViewerTabDrag();
+                    EndViewerTabDrag(tab, args, commit: true);
                 }
             };
             tab.KeyDown += (_, args) =>
@@ -430,6 +440,7 @@ public sealed partial class BrowserPane
                 if (viewerTabDragging && args.Key == Windows.System.VirtualKey.Escape)
                 {
                     args.Handled = true;
+                    dragViewerTabEscapeCancelled = true;
                     CancelViewerTabDrag();
                 }
             };
@@ -484,6 +495,7 @@ public sealed partial class BrowserPane
             return;
         }
         dragViewerTabIndex = index;
+        dragViewerTabEscapeCancelled = false;
         dragViewerTabPointerId = args.Pointer.PointerId;
         dragViewerTabStartX = args.GetCurrentPoint(PreviewTabs).Position.X;
         dragViewerTabInsertIndex = index;
@@ -536,18 +548,7 @@ public sealed partial class BrowserPane
             stripRight - dragged.Width - dragged.Left);
         SetViewerTabSlotOffset(dragged, clamped);
 
-        // Insertion slot: how many other tabs' centers sit left of the
-        // dragged tab's center. Others shift to open that gap.
-        double draggedCenter = dragged.Left + clamped + dragged.Width / 2;
-        int insert = 0;
-        for (int i = 0; i < dragViewerTabSlots.Count; i++)
-        {
-            if (i != dragViewerTabIndex &&
-                dragViewerTabSlots[i].Left + dragViewerTabSlots[i].Width / 2 < draggedCenter)
-            {
-                insert++;
-            }
-        }
+        int insert = ComputeViewerTabInsertIndex(clamped);
         dragViewerTabInsertIndex = insert;
         double cursor = 0;
         for (int position = 0; position < dragViewerTabSlots.Count; position++)
@@ -565,6 +566,27 @@ public sealed partial class BrowserPane
             SetViewerTabSlotOffset(slot, cursor - slot.Left);
             cursor += slot.Width + 4;
         }
+    }
+
+    /// <summary>Insertion slot for the dragged tab at a clamped offset:
+    /// how many other tabs' centers sit left of the dragged tab's center.
+    /// Traced: first->last counts every other center (insert = last),
+    /// last->first counts none (insert = 0), middle past a neighbor's
+    /// center swaps with that neighbor either direction.</summary>
+    private int ComputeViewerTabInsertIndex(double clampedDelta)
+    {
+        var dragged = dragViewerTabSlots[dragViewerTabIndex];
+        double draggedCenter = dragged.Left + clampedDelta + dragged.Width / 2;
+        int insert = 0;
+        for (int i = 0; i < dragViewerTabSlots.Count; i++)
+        {
+            if (i != dragViewerTabIndex &&
+                dragViewerTabSlots[i].Left + dragViewerTabSlots[i].Width / 2 < draggedCenter)
+            {
+                insert++;
+            }
+        }
+        return insert;
     }
 
     private static void SetViewerTabSlotOffset(
@@ -601,7 +623,8 @@ public sealed partial class BrowserPane
         }
     }
 
-    private void EndViewerTabDrag(ToggleButton tab, PointerRoutedEventArgs args, bool commit)
+    private void EndViewerTabDrag(ToggleButton tab, PointerRoutedEventArgs args, bool commit,
+        bool fromRelease = false)
     {
         if (dragViewerTabIndex < 0 || args.Pointer.PointerId != dragViewerTabPointerId)
         {
@@ -615,7 +638,21 @@ public sealed partial class BrowserPane
             return;
         }
         int from = dragViewerTabIndex;
+        // On a real release, recompute from the release position in
+        // case the final move was not delivered. Cancel/capture-lost
+        // positions are not trustworthy, so those commit the last
+        // tracked insertion slot.
         int insert = dragViewerTabInsertIndex;
+        if (fromRelease)
+        {
+            var draggedSlot = dragViewerTabSlots[from];
+            double stripRight = dragViewerTabSlots[^1].Left + dragViewerTabSlots[^1].Width;
+            double delta = args.GetCurrentPoint(PreviewTabs).Position.X - dragViewerTabStartX;
+            double clamped = Math.Clamp(delta, -draggedSlot.Left,
+                stripRight - draggedSlot.Width - draggedSlot.Left);
+            insert = ComputeViewerTabInsertIndex(clamped);
+        }
+        commit = commit && !dragViewerTabEscapeCancelled;
         ClearViewerTabDragVisuals();
         if (commit && insert >= 0 && insert != from)
         {
