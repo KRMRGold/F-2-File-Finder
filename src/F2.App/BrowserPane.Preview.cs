@@ -52,6 +52,13 @@ public sealed partial class BrowserPane
     private StorageFile? previewDragFile;
     private CancellationTokenSource? previewWork;
     private string? previewPath;
+    // The viewer only closes via its x. Hiding records the dismissed path
+    // so re-renders with the same selection do not immediately reopen it;
+    // an explicit tap on that file (or selecting a different previewable
+    // file) clears the dismissal. Right-click selection changes are
+    // suppressed so they never switch or close the viewer.
+    private string? previewDismissedPath;
+    private bool previewRightClickSuppressed;
     private int previewWheelDelta;
 
     // The text page is the inline editor. Dirty buffers are kept per path so
@@ -140,13 +147,38 @@ public sealed partial class BrowserPane
     private static bool IsTextPreview(string path) =>
         PreviewFiles.Classify(Path.GetFileName(path)) == PreviewKind.Text;
 
-    /// <summary>Put the caret in the inline editor page for the shown file.</summary>
+    /// <summary>Put the caret in the inline editor page for the shown file,
+    /// reopening it first if it was hidden with the x (double-click/Enter
+    /// is an explicit request to see it).</summary>
     internal void FocusInlinePage(string path)
     {
+        if (previewPath is null && LocalPaths.Comparer.Equals(previewDismissedPath, path))
+        {
+            previewDismissedPath = null;
+            previewPath = path;
+            LoadImagePreview(path);
+        }
         if (previewPath is { } shown && LocalPaths.Comparer.Equals(shown, path) &&
             PreviewTextFrame.Visibility == Visibility.Visible)
         {
             PreviewText.Focus(FocusState.Programmatic);
+        }
+    }
+
+    /// <summary>An explicit left tap on a previewable file always shows it,
+    /// even if it is the file just hidden with the x and selection never
+    /// changed (so no selection-driven update would fire).</summary>
+    internal void ShowPreviewForTap(string path)
+    {
+        previewRightClickSuppressed = false;
+        if (LocalPaths.Comparer.Equals(previewDismissedPath, path))
+        {
+            previewDismissedPath = null;
+        }
+        if (!LocalPaths.Comparer.Equals(previewPath, path))
+        {
+            previewPath = path;
+            LoadImagePreview(path);
         }
     }
 
@@ -502,6 +534,14 @@ public sealed partial class BrowserPane
 
     private void UpdateImagePreview(ColumnNavigation? active)
     {
+        // Right-clicking another file selects it for the context menu but
+        // must not switch or close the viewer; the next left press/tap
+        // clears the suppression and normal selection updates resume.
+        if (previewRightClickSuppressed)
+        {
+            return;
+        }
+
         string? path = null;
         if (active is not null && navigation.FocusedItem is { } selected && navigation.Selected.Contains(selected) &&
             panes[active].Rows.Any(row => LocalPaths.Comparer.Equals(row.Entry.Path, selected) && IsPreviewable(row.Entry)))
@@ -509,7 +549,22 @@ public sealed partial class BrowserPane
             path = selected;
         }
 
-        if (!StringComparer.Ordinal.Equals(previewPath, path))
+        // Selecting a folder, a non-previewable file, or nothing leaves the
+        // viewer as it is; only its x closes it.
+        if (path is null)
+        {
+            return;
+        }
+        // Still the file hidden with the x and merely re-rendering: stay
+        // hidden until it is tapped again or another previewable file is
+        // selected (which clears the dismissal below).
+        if (LocalPaths.Comparer.Equals(previewDismissedPath, path))
+        {
+            return;
+        }
+        previewDismissedPath = null;
+
+        if (!LocalPaths.Comparer.Equals(previewPath, path))
         {
             previewPath = path;
             LoadImagePreview(path);
@@ -1100,6 +1155,8 @@ public sealed partial class BrowserPane
         {
             ShowNotice($"Unsaved changes to {document.Name} are kept. Select the file again to save them.");
         }
+        previewDismissedPath = previewPath;
+        previewPath = null;
         LoadImagePreview(null);
     }
 

@@ -401,6 +401,11 @@ try
         "Terminal log caps scrollback from the top");
     capped.TruncateTo(4);
     Check(capped.Text == "xxxx", "Terminal log truncates back to a startup mark");
+    var blanks = new TerminalLog(marker);
+    blanks.Append("one\n\n\n\ntwo\n\n");
+    blanks.Append($"\n{marker}C:\\work{marker}\n\n\nthree\n");
+    Check(blanks.Text == "one\n\ntwo\n\nthree\n",
+        "Terminal log collapses blank-line runs to one, across chunks and around the sentinel");
 
     string markdown = Path.Combine(root, "README.md");
     var clip = MarkdownMedia.Resolve(markdown, "media/short%20clip.MP4#intro");

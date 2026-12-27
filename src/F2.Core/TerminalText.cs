@@ -160,6 +160,7 @@ public sealed class TerminalLog
     private readonly StringBuilder currentLine = new();
     private string pendingEscape = "";
     private bool pendingCarriageReturn;
+    private bool lastLineWasBlank;
 
     public TerminalLog(string marker) => this.marker = marker;
 
@@ -180,6 +181,10 @@ public sealed class TerminalLog
         {
             currentLine.Length = length - completed.Length;
         }
+        // Re-derive blank-run state from what remains: a trailing blank
+        // line means the next blank collapses into it.
+        lastLineWasBlank = currentLine.Length == 0 && completed.Length >= 2 &&
+            completed[^1] == '\n' && completed[^2] == '\n';
     }
 
     public void Clear()
@@ -188,6 +193,7 @@ public sealed class TerminalLog
         currentLine.Clear();
         pendingEscape = "";
         pendingCarriageReturn = false;
+        lastLineWasBlank = false;
     }
 
     /// <summary>Appends output; returns the working directory of each prompt sentinel seen.</summary>
@@ -262,6 +268,18 @@ public sealed class TerminalLog
         {
             return;
         }
+
+        // Piped shells leave a couple of blank lines after every command
+        // (echo, prompt, sentinel). Keep one intentional blank line and
+        // collapse any run beyond that. Sentinel-only lines return above
+        // without touching this state, so blanks around a sentinel still
+        // collapse into one.
+        bool blank = string.IsNullOrWhiteSpace(line);
+        if (blank && lastLineWasBlank)
+        {
+            return;
+        }
+        lastLineWasBlank = blank;
 
         completed.Append(line).Append('\n');
     }

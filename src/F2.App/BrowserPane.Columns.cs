@@ -305,6 +305,21 @@ public sealed partial class BrowserPane
     private void WireList(FolderColumn column)
     {
         ListView list = column.List;
+        // A right press selects for the context menu; that selection change
+        // must not switch or close the viewer. The next left press clears
+        // the suppression so ordinary clicking switches as before.
+        list.AddHandler(PointerPressedEvent, new PointerEventHandler((_, args) =>
+        {
+            var properties = args.GetCurrentPoint(list).Properties;
+            if (properties.IsRightButtonPressed)
+            {
+                previewRightClickSuppressed = true;
+            }
+            else if (properties.IsLeftButtonPressed || args.Pointer.PointerDeviceType != PointerDeviceType.Mouse)
+            {
+                previewRightClickSuppressed = false;
+            }
+        }), handledEventsToo: true);
         list.SelectionChanged += (_, args) =>
         {
             if (updating)
@@ -340,6 +355,11 @@ public sealed partial class BrowserPane
 
             // Extended selection owns the selected rows and the Shift range anchor.
             navigation.Focus(row.Entry.Path);
+            if (IsPreviewable(row.Entry) && !previewRightClickSuppressed &&
+                !ModifierDown(VirtualKey.Control) && !ModifierDown(VirtualKey.Shift))
+            {
+                ShowPreviewForTap(row.Entry.Path);
+            }
             if (!ModifierDown(VirtualKey.Control) && !ModifierDown(VirtualKey.Shift) &&
                 !ShowingSearch(column.Navigation) && row.Entry.IsFolder && !row.Entry.IsLink)
             {
@@ -373,6 +393,8 @@ public sealed partial class BrowserPane
             {
                 return;
             }
+            // Keyboard selection is explicit, like a left click.
+            previewRightClickSuppressed = false;
 
             SetActive(column.Navigation);
             if (args.Key == VirtualKey.A && ModifierDown(VirtualKey.Control) && !ModifierDown(VirtualKey.Shift))
