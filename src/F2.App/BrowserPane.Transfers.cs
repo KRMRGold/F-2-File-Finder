@@ -270,8 +270,12 @@ public sealed partial class BrowserPane
         bool viewerMoved = false;
         for (int i = 0; i < viewerTabs.Count; i++)
         {
-            string moved = LocalPaths.RebaseMovedPath(viewerTabs[i], path, destination);
-            if (!LocalPaths.Comparer.Equals(moved, viewerTabs[i]))
+            if (viewerTabs[i] is not { } tab)
+            {
+                continue; // Empty + tab: nothing to rebase.
+            }
+            string moved = LocalPaths.RebaseMovedPath(tab, path, destination);
+            if (!LocalPaths.Comparer.Equals(moved, tab))
             {
                 viewerTabs[i] = moved;
                 viewerMoved = true;

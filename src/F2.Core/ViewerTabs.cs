@@ -11,7 +11,8 @@ public sealed record ViewerTabState(IReadOnlyList<string> Paths, int ActiveIndex
 
 /// <summary>
 /// Pure viewer-tab logic: tolerant JSON round-trip for the open tab paths
-/// and active index (order kept, duplicates dropped on read), and for
+/// and active index (order and duplicates kept: tabs are slots, so two
+/// tabs may hold the same file), and for
 /// per-file text positions (most-recent first, capped). The pre-0.41
 /// format was a bare array of pinned paths; it still reads, as tabs with
 /// the first one active. File IO stays in the app layer.
@@ -25,8 +26,7 @@ public static class ViewerTabs
 
     /// <summary>Never throws: corrupt or unexpected JSON yields no tabs.
     /// Accepts the current object format and the old bare-array format.
-    /// Duplicates are dropped (first wins) and the active index follows
-    /// its path through the dedupe.</summary>
+    /// Duplicates are preserved; the active index is clamped into range.</summary>
     public static ViewerTabState DeserializeTabs(string? json)
     {
         if (string.IsNullOrWhiteSpace(json))
@@ -70,24 +70,12 @@ public static class ViewerTabs
                     raw.Add(path);
                 }
             }
-            string? activePath = activeIndex >= 0 && activeIndex < raw.Count
-                ? raw[activeIndex] : null;
-            var paths = new List<string>();
-            foreach (string path in raw)
-            {
-                if (!paths.Any(existing => LocalPaths.Comparer.Equals(existing, path)))
-                {
-                    paths.Add(path);
-                }
-            }
-            int active = activePath is null
-                ? Math.Clamp(activeIndex, -1, paths.Count - 1)
-                : paths.FindIndex(path => LocalPaths.Comparer.Equals(path, activePath));
-            if (paths.Count > 0 && active < 0)
+            int active = Math.Clamp(activeIndex, -1, raw.Count - 1);
+            if (raw.Count > 0 && active < 0)
             {
                 active = 0;
             }
-            return new ViewerTabState(paths, active);
+            return new ViewerTabState(raw, active);
         }
         catch (JsonException)
         {

@@ -270,19 +270,26 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
-                <!-- Normal viewer tabs, like the terminal's: clicking a
-                     previewable file opens/activates its tab, wheel and
-                     play next/previous retitle the active tab. -->
+                <!-- Viewer tabs are slots, like terminal sessions: clicking
+                     a previewable file loads it into the active tab; +
+                     adds a new empty tab for the next file. Pop-out,
+                     dock and x sit at the right end of the same row. -->
                 <Grid x:Name="PreviewTabBar" ColumnSpacing="4">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <ScrollViewer HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto"
                                   VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
                         <StackPanel x:Name="PreviewTabs" Orientation="Horizontal" Spacing="4" />
                     </ScrollViewer>
-            <StackPanel x:Name="PreviewCardButtons" Grid.Column="1" Orientation="Horizontal" Spacing="4"
+                    <Button x:Name="PreviewNewTab" Grid.Column="1" Style="{StaticResource ToolbarIcon}"
+                            Click="NewViewerTab"
+                            ToolTipService.ToolTip="New viewer tab" AutomationProperties.Name="New viewer tab">
+                        <FontIcon Glyph="&#xE710;" FontSize="12" />
+                    </Button>
+            <StackPanel x:Name="PreviewCardButtons" Grid.Column="2" Orientation="Horizontal" Spacing="4"
                         VerticalAlignment="Top" HorizontalAlignment="Right">
                 <Button x:Name="PreviewPopOut" Style="{StaticResource ToolbarIcon}"
                         Click="TogglePreviewPopOut"
@@ -495,7 +502,7 @@
                         <Button x:Name="PreviewSave" Content="Save" Click="SavePreviewClicked"
                                 Visibility="Collapsed" IsEnabled="False" Height="27" MinHeight="0" Padding="7,0" FontSize="12"
                                 ToolTipService.ToolTip="Save changes (Ctrl+S)" AutomationProperties.Name="Save text file" />
-                        <Button Content="Open with…" Click="OpenPreviewWith" Height="27" MinHeight="0"
+                        <Button x:Name="PreviewOpenWith" Content="Open with…" Click="OpenPreviewWith" Height="27" MinHeight="0"
                                 Padding="7,0" FontSize="12" />
                     </StackPanel>
                 </StackPanel>

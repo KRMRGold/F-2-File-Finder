@@ -893,10 +893,17 @@ try
           ViewerTabs.DeserializeTabs("[1, \"\", null]").Paths.Count == 0 &&
           ViewerTabs.DeserializeTabs("not json").ActiveIndex == -1,
         "Corrupt viewer tab JSON yields no tabs instead of throwing");
-    ViewerTabState deduped = ViewerTabs.DeserializeTabs(
-        ViewerTabs.SerializeTabs([note, note.ToUpperInvariant(), other], activeIndex: 2));
-    Check(deduped.Paths.SequenceEqual(viewerTabPaths) && deduped.ActiveIndex == 1,
-        "Duplicate viewer tabs are dropped on read, active follows its file");
+    // Tabs are slots: the same file may sit in two tabs, and both the
+    // current format and the old bare array keep the duplicates.
+    string[] duplicateTabs = [note, note.ToUpperInvariant(), other];
+    ViewerTabState duplicates = ViewerTabs.DeserializeTabs(
+        ViewerTabs.SerializeTabs(duplicateTabs, activeIndex: 2));
+    ViewerTabState migratedDuplicates = ViewerTabs.DeserializeTabs(
+        System.Text.Json.JsonSerializer.Serialize(duplicateTabs));
+    Check(duplicates.Paths.SequenceEqual(duplicateTabs) && duplicates.ActiveIndex == 2 &&
+          migratedDuplicates.Paths.SequenceEqual(duplicateTabs) &&
+          migratedDuplicates.ActiveIndex == 0,
+        "Duplicate viewer tabs are preserved on read, in both formats");
     Check(ViewerTabs.DeserializeTabs(
               ViewerTabs.SerializeTabs(viewerTabPaths, activeIndex: 9)).ActiveIndex == 1 &&
           ViewerTabs.DeserializeTabs(
