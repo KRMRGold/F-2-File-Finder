@@ -290,7 +290,7 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <ScrollViewer HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto"
+                    <ScrollViewer x:Name="PreviewTabStrip" HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Hidden"
                                   VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
                         <StackPanel Orientation="Horizontal" Spacing="4">
                             <StackPanel x:Name="PreviewTabs" Orientation="Horizontal" Spacing="4" />
@@ -725,7 +725,7 @@
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <ScrollViewer HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Auto"
+                    <ScrollViewer x:Name="TerminalTabStrip" HorizontalScrollMode="Enabled" HorizontalScrollBarVisibility="Hidden"
                                   VerticalScrollMode="Disabled" VerticalScrollBarVisibility="Disabled">
                         <StackPanel Orientation="Horizontal" Spacing="4">
                             <StackPanel x:Name="TerminalTabs" Orientation="Horizontal" Spacing="4" />

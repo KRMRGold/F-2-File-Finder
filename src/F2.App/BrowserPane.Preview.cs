@@ -235,6 +235,9 @@ public sealed partial class BrowserPane
     private int pdfPageIndex;
     private int pdfPageCount;
     private double pdfPageAspect = 1;
+    // Aspect (width/height) of the shown image, for wheel-zone geometry;
+    // 0 when unknown (SVG without raster size, failed load, audio).
+    private double previewImageAspect;
     private int pdfWheelDelta;
     private CancellationTokenSource? pdfRenderWork;
     private int pdfRenderGeneration;
@@ -1073,10 +1076,17 @@ public sealed partial class BrowserPane
     {
         // handledEventsToo so the card sees wheel events even when a child
         // (volume slider, text box) marked them handled; BrowseMediaWithWheel
-        // decides: over the text it scrolls the text, anywhere else on the
-        // card (black sides, details) it cycles files like media.
+        // decides: over the text it scrolls the text, on the black side
+        // strips and details it cycles files like media.
         PreviewCard.AddHandler(PointerWheelChangedEvent,
             new PointerEventHandler(BrowseMediaWithWheel), handledEventsToo: true);
+        // Tab strips have no visible scrollbar (it sat in the way); the
+        // mouse wheel scrolls them sideways instead. Terminal strip too,
+        // for consistency.
+        PreviewTabStrip.AddHandler(PointerWheelChangedEvent,
+            new PointerEventHandler(ScrollTabStripWithWheel), handledEventsToo: true);
+        TerminalTabStrip.AddHandler(PointerWheelChangedEvent,
+            new PointerEventHandler(ScrollTabStripWithWheel), handledEventsToo: true);
         PreviewText.TextChanged += PreviewTextChanged;
         PreviewText.SelectionChanged += (_, _) =>
         {
@@ -1565,10 +1575,9 @@ public sealed partial class BrowserPane
     private void BrowseMediaWithWheel(object sender, PointerRoutedEventArgs args)
     {
         // Wheel over the text page scrolls the text itself, exactly like
-        // the editor; wheel over a PDF page flips its pages. Wheel anywhere
-        // else on the card (the black sides of the frame, the details)
-        // cycles files, unless another control (the volume slider) already
-        // used it.
+        // the editor; wheel over a PDF page flips its pages. Wheel on the
+        // left/right black strips beside the content, or over the details,
+        // cycles files; the top/bottom letterbox does not.
         if (args.Handled || IsWithin(args.OriginalSource, PreviewText) ||
             IsWithin(args.OriginalSource, PreviewTabBar))
         {
@@ -1595,7 +1604,121 @@ public sealed partial class BrowserPane
             }
             return;
         }
+        if (!IsWheelCycleZone(args))
+        {
+            // Top/bottom letterbox, over the content itself, card padding:
+            // no cycling. Consume so nothing behind the card scrolls.
+            args.Handled = true;
+            previewWheelDelta = 0;
+            return;
+        }
         BrowseMediaWithWheelCore(args);
+    }
+
+    // Wheel file-cycling lives only on the left/right black strips beside
+    // the content and over the details panel. The black above/below the
+    // content (letterbox), the content itself, and the card padding
+    // around the tab bar do not cycle (Alex: the top area definitely
+    // should not).
+    private bool IsWheelCycleZone(PointerRoutedEventArgs args)
+    {
+        var point = args.GetCurrentPoint(PreviewCard).Position;
+        if (ElementRect(PreviewDetails) is { } details &&
+            point.X >= details.Left && point.X <= details.Right &&
+            point.Y >= details.Top && point.Y <= details.Bottom)
+        {
+            return true;
+        }
+        if (ElementRect(PreviewMediaFrame) is not { } frame ||
+            point.X < frame.Left || point.X > frame.Right ||
+            point.Y < frame.Top || point.Y > frame.Bottom)
+        {
+            return false;
+        }
+        if (PreviewContentRect() is not { } content)
+        {
+            // No visual content rectangle (audio, unknown image size):
+            // the whole frame cycles, as before.
+            return true;
+        }
+        return point.X < content.Left || point.X > content.Right;
+    }
+
+    // The rendered content rectangle in card coordinates: the text page,
+    // or the centered aspect-fit rectangle of the image/PDF page/video
+    // inside its element. Null when there is no visual content to fit
+    // (audio, empty tab, unknown dimensions).
+    private Windows.Foundation.Rect? PreviewContentRect()
+    {
+        if (PreviewTextFrame.Visibility == Visibility.Visible)
+        {
+            return ElementRect(PreviewText);
+        }
+        if (PreviewMedia.Visibility == Visibility.Visible)
+        {
+            var session = previewPlayer?.PlaybackSession;
+            return session is { NaturalVideoWidth: > 0, NaturalVideoHeight: > 0 }
+                ? AspectFitRect(PreviewMedia,
+                    (double)session.NaturalVideoWidth / session.NaturalVideoHeight)
+                : null;
+        }
+        if (PreviewImage.Source is not null)
+        {
+            double aspect = pdfDocument is not null ? pdfPageAspect : previewImageAspect;
+            return aspect > 0 ? AspectFitRect(PreviewImage, aspect) : null;
+        }
+        return null;
+    }
+
+    private Windows.Foundation.Rect? ElementRect(FrameworkElement element)
+    {
+        if (element.ActualWidth <= 0 || element.ActualHeight <= 0)
+        {
+            return null;
+        }
+        try
+        {
+            var origin = element.TransformToVisual(PreviewCard)
+                .TransformPoint(new Windows.Foundation.Point(0, 0));
+            return new Windows.Foundation.Rect(origin.X, origin.Y,
+                element.ActualWidth, element.ActualHeight);
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    private Windows.Foundation.Rect? AspectFitRect(FrameworkElement element, double aspect)
+    {
+        if (ElementRect(element) is not { } bounds || aspect <= 0)
+        {
+            return null;
+        }
+        double width = Math.Min(bounds.Width, bounds.Height * aspect);
+        double height = width / aspect;
+        return new Windows.Foundation.Rect(
+            bounds.Left + (bounds.Width - width) / 2,
+            bounds.Top + (bounds.Height - height) / 2, width, height);
+    }
+
+    // Tab strips: no visible scrollbar; vertical wheel scrolls sideways.
+    private static void ScrollTabStripWithWheel(object sender, PointerRoutedEventArgs args)
+    {
+        if (sender is not ScrollViewer strip || strip.ScrollableWidth <= 0)
+        {
+            return;
+        }
+        var wheel = args.GetCurrentPoint(strip).Properties;
+        if (wheel.MouseWheelDelta == 0)
+        {
+            return;
+        }
+        args.Handled = true;
+        strip.ChangeView(
+            Math.Clamp(strip.HorizontalOffset - wheel.MouseWheelDelta,
+                0, strip.ScrollableWidth),
+            null, null, disableAnimation: true);
     }
 
     // The page image fills the media area with Stretch=Uniform, so the
@@ -1603,33 +1726,14 @@ public sealed partial class BrowserPane
     // black around it is file-cycling territory, like the text frame.
     private bool IsOverPdfPage(PointerRoutedEventArgs args)
     {
-        if (PreviewImage.Source is null || pdfPageAspect <= 0)
-        {
-            return false;
-        }
-        double availWidth = PreviewImage.ActualWidth;
-        double availHeight = PreviewImage.ActualHeight;
-        if (availWidth <= 0 || availHeight <= 0)
-        {
-            return false;
-        }
-        double contentWidth = Math.Min(availWidth, availHeight * pdfPageAspect);
-        double contentHeight = contentWidth / pdfPageAspect;
-        Windows.Foundation.Point origin;
-        try
-        {
-            origin = PreviewImage.TransformToVisual(PreviewCard)
-                .TransformPoint(new Windows.Foundation.Point(0, 0));
-        }
-        catch (ArgumentException)
+        if (PreviewImage.Source is null ||
+            AspectFitRect(PreviewImage, pdfPageAspect) is not { } page)
         {
             return false;
         }
         var point = args.GetCurrentPoint(PreviewCard).Position;
-        double left = origin.X + (availWidth - contentWidth) / 2;
-        double top = origin.Y + (availHeight - contentHeight) / 2;
-        return point.X >= left && point.X <= left + contentWidth &&
-               point.Y >= top && point.Y <= top + contentHeight;
+        return point.X >= page.Left && point.X <= page.Right &&
+               point.Y >= page.Top && point.Y <= page.Bottom;
     }
 
     private void BrowseMediaWithWheelCore(PointerRoutedEventArgs args)
@@ -2716,6 +2820,7 @@ public sealed partial class BrowserPane
         previewWork = null;
         if (PreviewImage.Source is BitmapImage { IsPlaying: true } previousAnimation) previousAnimation.Stop();
         PreviewImage.Source = null;
+        previewImageAspect = 0;
         previewDragFile = null;
         // Detach only: the outgoing tab's session (and every other
         // tab's) keeps playing in the background.
@@ -2851,12 +2956,18 @@ public sealed partial class BrowserPane
                 if (!work.IsCancellationRequested)
                 {
                     PreviewImage.Source = status == SvgImageSourceLoadStatus.Success ? svg : null;
+                    previewImageAspect = svg.RasterizePixelHeight > 0
+                        ? svg.RasterizePixelWidth / svg.RasterizePixelHeight : 0;
                     PreviewState.Text = PreviewImage.Source is null ? "SVG preview unavailable" : "";
                     PreviewSize.Text = $"SVG · {size}";
                 }
                 return;
             }
             BitmapDecoder decoder = await BitmapDecoder.CreateAsync(stream).AsTask(work.Token);
+            if (!work.IsCancellationRequested && decoder.OrientedPixelHeight > 0)
+            {
+                previewImageAspect = (double)decoder.OrientedPixelWidth / decoder.OrientedPixelHeight;
+            }
             const double maximumDimension = 1000;
             double scale = Math.Min(1.0, maximumDimension / Math.Max(decoder.PixelWidth, decoder.PixelHeight));
             if (extension.Equals(".gif", StringComparison.OrdinalIgnoreCase) && decoder.FrameCount > 1)
