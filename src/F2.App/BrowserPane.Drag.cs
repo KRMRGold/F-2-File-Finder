@@ -28,6 +28,15 @@ public sealed partial class BrowserPane
         AddHandler(PointerMovedEvent, new PointerEventHandler(TrackDrag), handledEventsToo: true);
         AddHandler(PointerReleasedEvent, new PointerEventHandler(DropFiles), handledEventsToo: true);
         AddHandler(PointerCanceledEvent, new PointerEventHandler(CancelDrag), handledEventsToo: true);
+        // The preview card is reparented into its own window when popped
+        // out, so its pointer events no longer bubble to this pane. The
+        // same handlers on the card keep media click play/pause and
+        // drag-to-copy working there; IsActiveDragHost ensures only one
+        // of the two hosts acts, so docked behavior never double-fires.
+        PreviewCard.AddHandler(PointerPressedEvent, new PointerEventHandler(PrepareDrag), handledEventsToo: true);
+        PreviewCard.AddHandler(PointerMovedEvent, new PointerEventHandler(TrackDrag), handledEventsToo: true);
+        PreviewCard.AddHandler(PointerReleasedEvent, new PointerEventHandler(DropFiles), handledEventsToo: true);
+        PreviewCard.AddHandler(PointerCanceledEvent, new PointerEventHandler(CancelDrag), handledEventsToo: true);
         PointerCaptureLost += (_, args) =>
         {
             if (ReferenceEquals(args.OriginalSource, this))
@@ -35,10 +44,24 @@ public sealed partial class BrowserPane
                 CancelDrag(this, args);
             }
         };
+        PreviewCard.PointerCaptureLost += (_, args) =>
+        {
+            if (ReferenceEquals(args.OriginalSource, PreviewCard))
+            {
+                CancelDrag(PreviewCard, args);
+            }
+        };
     }
+
+    // Docked, drags are hosted by the pane; popped out, by the preview
+    // card in its own window. Exactly one host is active at a time.
+    private bool IsActiveDragHost(object sender) =>
+        PreviewPoppedOut ? ReferenceEquals(sender, PreviewCard) : ReferenceEquals(sender, this);
 
     private void PrepareDrag(object sender, PointerRoutedEventArgs args)
     {
+        if (!IsActiveDragHost(sender)) return;
+        var host = (FrameworkElement)sender;
         if (args.Pointer.PointerDeviceType != PointerDeviceType.Mouse)
         {
             suppressTap = false;
@@ -50,14 +73,14 @@ public sealed partial class BrowserPane
         FinishDrag();
         FinishMarquee();
         suppressTap = false;
-        var point = args.GetCurrentPoint(this);
+        var point = args.GetCurrentPoint(host);
         if (IsTransferring || navigationRequests.Count > 0 || !point.Properties.IsLeftButtonPressed)
         {
             return;
         }
         if (ReferenceEquals(args.OriginalSource, MediaDragSurface) && previewDragFile is { } media)
         {
-            fileDrag = new FileDrag(args.Pointer, point.Position, [media.Path], CopyOnly: true)
+            fileDrag = new FileDrag(args.Pointer, point.Position, [media.Path], host, CopyOnly: true)
             {
                 WindowsItems = Task.FromResult(new WindowsDragItems([media], null))
             };
@@ -87,11 +110,12 @@ public sealed partial class BrowserPane
             return;
         }
         string[] sources = entries.Select(entry => entry.Path).ToArray();
-        fileDrag = new FileDrag(args.Pointer, point.Position, sources);
+        fileDrag = new FileDrag(args.Pointer, point.Position, sources, host);
     }
 
     private async void TrackDrag(object sender, PointerRoutedEventArgs args)
     {
+        if (!IsActiveDragHost(sender)) return;
         if (columnDrag?.Pointer.PointerId == args.Pointer.PointerId)
         {
             TrackColumnDrag(args);
@@ -107,7 +131,8 @@ public sealed partial class BrowserPane
             return;
         }
 
-        var point = args.GetCurrentPoint(this);
+        var host = (FrameworkElement)sender;
+        var point = args.GetCurrentPoint(host);
         if (!point.Properties.IsLeftButtonPressed)
         {
             FinishDrag();
@@ -122,7 +147,7 @@ public sealed partial class BrowserPane
                 return;
             }
 
-            if (!CapturePointer(args.Pointer))
+            if (!host.CapturePointer(args.Pointer))
             {
                 FinishDrag();
                 return;
@@ -132,18 +157,25 @@ public sealed partial class BrowserPane
         }
 
         args.Handled = true;
-        if (!new Rect(0, 0, ActualWidth, ActualHeight).Contains(point.Position))
+        if (!new Rect(0, 0, host.ActualWidth, host.ActualHeight).Contains(point.Position))
         {
             var screenPoint = args.GetCurrentPoint(null);
             FinishDrag();
             await StartWindowsDragAsync(screenPoint, drag.WindowsItems!);
             return;
         }
-        UpdateDrop(FindDrop(args, drag), point.Position);
+        // Drop targets and the drag badge live in the main window; in
+        // the pop-out a dragged release inside the window does nothing
+        // and leaving it starts the Windows drag above.
+        if (!PreviewPoppedOut)
+        {
+            UpdateDrop(FindDrop(args, drag), point.Position);
+        }
     }
 
     private async void DropFiles(object sender, PointerRoutedEventArgs args)
     {
+        if (!IsActiveDragHost(sender)) return;
         if (columnDrag?.Pointer.PointerId == args.Pointer.PointerId)
         {
             DropColumn(args);
@@ -161,7 +193,7 @@ public sealed partial class BrowserPane
         }
 
         bool dragged = suppressTap;
-        FolderDrop? target = dragged ? FindDrop(args, drag) : null;
+        FolderDrop? target = dragged && !PreviewPoppedOut ? FindDrop(args, drag) : null;
         FinishDrag();
         if (!dragged)
         {
@@ -190,6 +222,7 @@ public sealed partial class BrowserPane
 
     private void CancelDrag(object sender, PointerRoutedEventArgs args)
     {
+        if (!IsActiveDragHost(sender)) return;
         if (marquee?.Pointer.PointerId == args.Pointer.PointerId)
         {
             FinishMarquee();
@@ -294,12 +327,12 @@ public sealed partial class BrowserPane
         }
 
         fileDrag = null;
-        ReleasePointerCapture(drag.Pointer);
+        drag.Host.ReleasePointerCapture(drag.Pointer);
         HighlightDropTarget(null);
         DragBadge.Visibility = Visibility.Collapsed;
     }
 
-    private sealed record FileDrag(Pointer Pointer, Point Start, string[] Sources, bool CopyOnly = false)
+    private sealed record FileDrag(Pointer Pointer, Point Start, string[] Sources, UIElement Host, bool CopyOnly = false)
     {
         public Task<WindowsDragItems>? WindowsItems { get; set; }
     }
