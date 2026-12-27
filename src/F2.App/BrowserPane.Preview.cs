@@ -41,24 +41,127 @@ public sealed partial class BrowserPane
     private bool previewVolumeChanged;
 
     private readonly DispatcherQueueTimer previewPlaybackTimer;
-    private MediaPlayer? previewPlayer;
     private bool updatingPreviewSeek;
 
-    // Playback controls v3. Loop region handles ride on the seek bar:
-    // null means the handle sits at that end of the file, so both null is
-    // the whole file. Loop and speed are opt-in per file: switching files
-    // clears the region, turns Loop off and resets speed to 1x. Mute is
+    // Per-tab media sessions (0.47): each viewer tab slot owns its
+    // player, loop on/region and speed, so switching tabs keeps the
+    // background tab playing with its settings intact. Volume, mute,
+    // Autoplay and Play next stay global. Loop/speed are still opt-in
+    // per file: loading a different file INTO a tab resets that tab's
+    // loop and speed; merely switching tabs does not. Loop region
+    // handles ride on the seek bar: null means the handle sits at that
+    // end of the file, so both null is the whole file. Mute is
     // session-only and never touches the volume slider's level.
-    private double? previewLoopStart;
-    private double? previewLoopEnd;
+    private sealed class ViewerMediaSession(string path)
+    {
+        public string Path { get; set; } = path;
+        public MediaPlayer? Player { get; set; }
+        public StorageFile? DragFile { get; set; }
+        public bool Audio { get; set; }
+        public string Size { get; set; } = "";
+        public bool LoopEnabled { get; set; }
+        public double? LoopStart { get; set; }
+        public double? LoopEnd { get; set; }
+        public int SpeedIndex { get; set; }
+        public double LastPosition { get; set; }
+        public bool Opened { get; set; }
+        public bool PlayWhenOpened { get; set; }
+        public bool Disposed { get; set; }
+        public bool IsPlaying => Player?.PlaybackSession.PlaybackState ==
+            MediaPlaybackState.Playing;
+        public bool LoopRegionActive => LoopStart is not null || LoopEnd is not null;
+    }
+
+    // Parallel to viewerTabs (same index = same slot); null for
+    // text/image/PDF/empty tabs and media tabs not loaded yet.
+    private readonly List<ViewerMediaSession?> viewerMediaSessions = [];
+    // Loop default for a media session created for a tab that already
+    // held the file (restored/first shown); loading a different file
+    // into a tab resets loop off instead. Kept in the LoopSetting file.
+    private bool previewLoopDefault;
+    // Set when the active tab's content is being replaced with a
+    // different file, so its next media session starts reset.
+    private bool resetNextMediaSession;
+
+    private ViewerMediaSession? ActiveMediaSession =>
+        activeViewerTabIndex >= 0 && activeViewerTabIndex < viewerMediaSessions.Count
+            ? viewerMediaSessions[activeViewerTabIndex] : null;
+    private MediaPlayer? previewPlayer => ActiveMediaSession?.Player;
+    private double? previewLoopStart
+    {
+        get => ActiveMediaSession?.LoopStart;
+        set { if (ActiveMediaSession is { } session) session.LoopStart = value; }
+    }
+    private double? previewLoopEnd
+    {
+        get => ActiveMediaSession?.LoopEnd;
+        set { if (ActiveMediaSession is { } session) session.LoopEnd = value; }
+    }
     private string? previewLoopHandle;
-    private double previewLastPosition;
-    private string? previewLoadedPath;
+    private double previewLastPosition
+    {
+        get => ActiveMediaSession?.LastPosition ?? 0;
+        set { if (ActiveMediaSession is { } session) session.LastPosition = value; }
+    }
     private static readonly double[] PreviewSpeeds = [1, 1.25, 1.5, 2, 0.5, 0.75];
-    private int previewSpeedIndex;
+    private int previewSpeedIndex
+    {
+        get => ActiveMediaSession?.SpeedIndex ?? 0;
+        set { if (ActiveMediaSession is { } session) session.SpeedIndex = value; }
+    }
     private bool previewMuted;
     private double PreviewRate => PreviewSpeeds[previewSpeedIndex];
-    private bool PreviewLoopRegionActive => previewLoopStart is not null || previewLoopEnd is not null;
+    private bool PreviewLoopRegionActive =>
+        ActiveMediaSession?.LoopRegionActive == true;
+
+    private void EnsureViewerMediaSessions()
+    {
+        while (viewerMediaSessions.Count < viewerTabs.Count)
+        {
+            viewerMediaSessions.Add(null);
+        }
+    }
+
+    private bool IsActiveMediaSession(ViewerMediaSession session) =>
+        ReferenceEquals(ActiveMediaSession, session);
+
+    /// <summary>Stop and dispose one tab's player. Closing a tab and
+    /// replacing a tab's file do this; switching tabs and hiding the
+    /// viewer never do.</summary>
+    private void DisposeMediaSession(ViewerMediaSession? session)
+    {
+        if (session is null || session.Disposed)
+        {
+            return;
+        }
+        session.Disposed = true;
+        if (session.Player is { } player)
+        {
+            session.Player = null;
+            if (IsActiveMediaSession(session))
+            {
+                PreviewMedia.SetMediaPlayer(null);
+            }
+            var source = player.Source as MediaSource;
+            player.Dispose();
+            source?.Dispose();
+        }
+        UpdateMediaTimer();
+        UpdateViewerToggle();
+        RefreshViewerTabs();
+    }
+
+    private void UpdateMediaTimer()
+    {
+        if (viewerMediaSessions.Any(session => session?.IsPlaying == true))
+        {
+            previewPlaybackTimer.Start();
+        }
+        else
+        {
+            previewPlaybackTimer.Stop();
+        }
+    }
     private StorageFile? previewDragFile;
     private CancellationTokenSource? previewWork;
     private string? previewPath;
@@ -76,6 +179,10 @@ public sealed partial class BrowserPane
     // tab switches and the eye clear this and show it again.
     private bool viewerHidden;
     private bool previewContentLoaded;
+    // Which tab slot the card content currently shows. Two tabs can
+    // hold the same file with independent media sessions, so path
+    // equality alone cannot decide whether a tab switch must reload.
+    private int previewLoadedTabIndex = -1;
     private int previewWheelDelta;
 
     // Viewer tabs are slots, like terminal sessions: clicking/selecting
@@ -258,6 +365,7 @@ public sealed partial class BrowserPane
             return;
         }
         viewerTabs.Add(null);
+        viewerMediaSessions.Add(null);
         ActivateViewerTab(viewerTabs.Count - 1);
     }
 
@@ -271,7 +379,8 @@ public sealed partial class BrowserPane
         previewDismissedPath = null;
         activeViewerTabIndex = index;
         string? path = viewerTabs[index];
-        if (!LocalPaths.Comparer.Equals(previewPath, path) || !previewContentLoaded)
+        if (!LocalPaths.Comparer.Equals(previewPath, path) || !previewContentLoaded ||
+            previewLoadedTabIndex != index)
         {
             previewPath = path;
             LoadImagePreview(path, emptyTab: path is null);
@@ -296,11 +405,23 @@ public sealed partial class BrowserPane
         if (activeViewerTabIndex < 0 || activeViewerTabIndex >= viewerTabs.Count)
         {
             viewerTabs.Add(path);
+            viewerMediaSessions.Add(null);
             activeViewerTabIndex = viewerTabs.Count - 1;
+            resetNextMediaSession = false;
         }
         else
         {
             string? previous = viewerTabs[activeViewerTabIndex];
+            if (!LocalPaths.Comparer.Equals(previous, path))
+            {
+                // A different file into this tab replaces its media
+                // session (stopping that tab's playback) and resets
+                // loop/speed; other tabs keep playing untouched.
+                EnsureViewerMediaSessions();
+                DisposeMediaSession(viewerMediaSessions[activeViewerTabIndex]);
+                viewerMediaSessions[activeViewerTabIndex] = null;
+                resetNextMediaSession = true;
+            }
             viewerTabs[activeViewerTabIndex] = path;
             if (previous is not null &&
                 !LocalPaths.Comparer.Equals(previous, path) &&
@@ -313,7 +434,8 @@ public sealed partial class BrowserPane
         }
         previewDismissedPath = null;
         lastSelectedPreviewPath = path;
-        if (!LocalPaths.Comparer.Equals(previewPath, path) || !previewContentLoaded)
+        if (!LocalPaths.Comparer.Equals(previewPath, path) || !previewContentLoaded ||
+            previewLoadedTabIndex != activeViewerTabIndex)
         {
             previewPath = path;
             LoadImagePreview(path);
@@ -336,6 +458,10 @@ public sealed partial class BrowserPane
         }
         string? path = viewerTabs[index];
         bool wasActive = index == activeViewerTabIndex;
+        // Closing a tab stops its media; other tabs keep playing.
+        EnsureViewerMediaSessions();
+        DisposeMediaSession(viewerMediaSessions[index]);
+        viewerMediaSessions.RemoveAt(index);
         viewerTabs.RemoveAt(index);
         if (path is not null && HasDirtyInlineBuffer(path) &&
             !viewerTabs.Any(tab => LocalPaths.Comparer.Equals(tab, path)))
@@ -366,6 +492,7 @@ public sealed partial class BrowserPane
         {
             activeViewerTabIndex--;
         }
+        previewLoadedTabIndex = activeViewerTabIndex;
         SaveViewerTabs();
         RefreshViewerTabs();
     }
@@ -380,8 +507,10 @@ public sealed partial class BrowserPane
             // end invalidates the signature and refreshes.
             return;
         }
-        string signature = string.Join("\n", viewerTabs.Select(tab =>
-                (tab ?? "") + (tab is not null && HasDirtyInlineBuffer(tab) ? " *" : ""))) +
+        EnsureViewerMediaSessions();
+        string signature = string.Join("\n", viewerTabs.Select((tab, i) =>
+                (tab ?? "") + (tab is not null && HasDirtyInlineBuffer(tab) ? " *" : "") +
+                (viewerMediaSessions[i]?.IsPlaying == true ? " >" : ""))) +
             $"|active={activeViewerTabIndex}";
         if (signature == viewerTabsSignature)
         {
@@ -394,7 +523,8 @@ public sealed partial class BrowserPane
         {
             int index = i;
             string? path = viewerTabs[i];
-            var tab = MakeViewerTab(path, active: index == activeViewerTabIndex);
+            var tab = MakeViewerTab(path, active: index == activeViewerTabIndex,
+                playing: viewerMediaSessions[index]?.IsPlaying == true);
             tab.Click += (_, _) =>
             {
                 if (suppressViewerTabClick)
@@ -459,7 +589,7 @@ public sealed partial class BrowserPane
         }
     }
 
-    private ToggleButton MakeViewerTab(string? path, bool active)
+    private ToggleButton MakeViewerTab(string? path, bool active, bool playing)
     {
         string name = path is null ? "New tab" : Path.GetFileName(path);
         var label = new TextBlock
@@ -470,17 +600,35 @@ public sealed partial class BrowserPane
             TextTrimming = TextTrimming.CharacterEllipsis,
             VerticalAlignment = VerticalAlignment.Center,
         };
+        // Playing dot, so background playback is findable. Collapsed
+        // when not playing (the label shifts by the dot when it starts).
+        var content = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 5,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        content.Children.Add(new Microsoft.UI.Xaml.Shapes.Ellipse
+        {
+            Width = 6,
+            Height = 6,
+            VerticalAlignment = VerticalAlignment.Center,
+            Fill = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 0, 178, 178)),
+            Visibility = playing ? Visibility.Visible : Visibility.Collapsed,
+        });
+        content.Children.Add(label);
         var tab = new ToggleButton
         {
-            Content = label,
+            Content = content,
             Height = 27,
             MinHeight = 0,
             Padding = new Thickness(7, 0, 7, 0),
             IsChecked = active,
         };
-        AutomationProperties.SetName(tab, $"Tab {name}");
+        AutomationProperties.SetName(tab, playing ? $"Tab {name}, playing" : $"Tab {name}");
         ToolTipService.SetToolTip(tab,
-            path ?? "New tab \u2014 click a file to open it in this tab");
+            path is null ? "New tab \u2014 click a file to open it in this tab"
+            : playing ? $"{path} (playing)" : path);
         return tab;
     }
 
@@ -659,6 +807,10 @@ public sealed partial class BrowserPane
             string? moved = viewerTabs[from];
             viewerTabs.RemoveAt(from);
             viewerTabs.Insert(insert, moved);
+            EnsureViewerMediaSessions();
+            ViewerMediaSession? movedSession = viewerMediaSessions[from];
+            viewerMediaSessions.RemoveAt(from);
+            viewerMediaSessions.Insert(insert, movedSession);
             if (activeViewerTabIndex == from)
             {
                 activeViewerTabIndex = insert;
@@ -671,6 +823,7 @@ public sealed partial class BrowserPane
             {
                 activeViewerTabIndex++;
             }
+            previewLoadedTabIndex = activeViewerTabIndex;
             SaveViewerTabs();
         }
         viewerTabsSignature = "";
@@ -740,6 +893,7 @@ public sealed partial class BrowserPane
                     mappedActive = viewerTabs.Count;
                 }
                 viewerTabs.Add(state.Paths[i]);
+                viewerMediaSessions.Add(null);
             }
             activeViewerTabIndex = mappedActive >= 0 ? mappedActive
                 : Math.Clamp(keptBeforeActive, -1, viewerTabs.Count - 1);
@@ -937,6 +1091,7 @@ public sealed partial class BrowserPane
         positionSaveTimer.Interval = TimeSpan.FromMilliseconds(800);
         positionSaveTimer.IsRepeating = false;
         positionSaveTimer.Tick += (_, _) => SaveViewerPositions();
+        previewLoopDefault = PreviewLoop.IsChecked == true;
         LoadViewerTabs();
         LoadViewerPositions();
         RefreshViewerTabs();
@@ -1125,8 +1280,8 @@ public sealed partial class BrowserPane
         bool open = PreviewPoppedOut ||
             PreviewCard.Visibility == Visibility.Visible;
         ViewerToggle.IsChecked = open;
-        bool playing = previewPlayer?.PlaybackSession.PlaybackState ==
-            MediaPlaybackState.Playing;
+        bool playing = viewerMediaSessions.Any(
+            session => session?.IsPlaying == true);
         ViewerPlayingDot.Opacity = !open && playing ? 1 : 0;
         string tip = PreviewPoppedOut ? "Viewer (popped out)"
             : open ? "Hide viewer" : "Viewer";
@@ -1576,113 +1731,212 @@ public sealed partial class BrowserPane
         }
     }
 
+    /// <summary>Start (or reuse) the active tab's media session for a
+    /// freshly fetched file and show it. A session already holding this
+    /// file (tab switch back) keeps its player/settings; LoadImagePreview
+    /// attaches those directly and only lands here for a new player.</summary>
     private void StartPreviewMedia(StorageFile file, bool audio, string size)
     {
-        string mediaKind = audio ? "Audio" : "Video";
-        PreviewSize.Text = $"{mediaKind} · {file.FileType.TrimStart('.').ToUpperInvariant()} · {size}";
-        AutomationProperties.SetName(PreviewMedia, $"{mediaKind} preview");
+        EnsureViewerMediaSessions();
+        ViewerMediaSession? session = ActiveMediaSession;
+        if (session is null || session.Disposed ||
+            !LocalPaths.Comparer.Equals(session.Path, file.Path))
+        {
+            session = new ViewerMediaSession(file.Path)
+            {
+                // Replacing a tab's file resets loop/speed; a session
+                // for a tab that already held the file inherits the
+                // remembered Loop default.
+                LoopEnabled = !resetNextMediaSession && previewLoopDefault,
+                PlayWhenOpened = LocalPaths.Comparer.Equals(
+                    previewPlayWhenOpenedPath, file.Path),
+            };
+            if (activeViewerTabIndex >= 0 &&
+                activeViewerTabIndex < viewerMediaSessions.Count)
+            {
+                viewerMediaSessions[activeViewerTabIndex] = session;
+            }
+        }
+        resetNextMediaSession = false;
+        // Capture Autoplay intent now: if Alex switches tabs before
+        // the file opens, it still starts in its background tab.
+        session.PlayWhenOpened = session.PlayWhenOpened ||
+            PreviewAutoplay.IsChecked == true;
+        if (session.PlayWhenOpened)
+        {
+            previewPlayWhenOpenedPath = null;
+        }
+        session.Audio = audio;
+        session.Size = size;
+        session.DragFile = file;
+        StartMediaSession(session, file);
+        AttachMediaSession(session);
+    }
+
+    /// <summary>Create the player for a session (active or background
+    /// advance) and wire its events to that session only.</summary>
+    private void StartMediaSession(ViewerMediaSession session, StorageFile file)
+    {
+        if (session.Disposed || session.Player is not null)
+        {
+            // Already started (e.g. background advance fetch and a tab
+            // switch raced to load the same session): one player only.
+            return;
+        }
         var player = new MediaPlayer
         {
             AutoPlay = false,
             // Whole-file looping is the player's job; a shrunk region is
-            // jumped by the playback timer instead (see UpdatePreviewPlayback).
-            IsLoopingEnabled = PreviewLoop.IsChecked == true && !PreviewLoopRegionActive,
+            // jumped by the playback timer instead (see
+            // ServiceLoopRegion, which services every session).
+            IsLoopingEnabled = session.LoopEnabled && !session.LoopRegionActive,
             Volume = PreviewVolume.Value / 100,
             IsMuted = previewMuted,
-            PlaybackRate = PreviewRate
+            PlaybackRate = PreviewSpeeds[session.SpeedIndex]
         };
-        previewLastPosition = 0;
-        previewPlayer = player;
+        session.LastPosition = 0;
+        session.Opened = false;
+        session.Player = player;
         player.MediaOpened += (_, _) => DispatcherQueue.TryEnqueue(() =>
         {
-            if (previewPlayer != player) return;
-            PreviewState.Text = "";
-            PreviewPlay.IsEnabled = PreviewSkipBack.IsEnabled =
-                PreviewSkipForward.IsEnabled = true;
-            bool playWhenOpened = LocalPaths.Comparer.Equals(
-                previewPlayWhenOpenedPath, file.Path);
-            if (playWhenOpened)
+            if (session.Disposed || session.Player != player) return;
+            session.Opened = true;
+            bool play = session.PlayWhenOpened;
+            session.PlayWhenOpened = false;
+            if (play) player.Play();
+            if (IsActiveMediaSession(session))
             {
-                previewPlayWhenOpenedPath = null;
+                PreviewState.Text = "";
+                PreviewPlay.IsEnabled = PreviewSkipBack.IsEnabled =
+                    PreviewSkipForward.IsEnabled = true;
+                UpdatePreviewPlayback();
+                LayoutLoopHandles();
             }
-            if (PreviewAutoplay.IsChecked == true || playWhenOpened) player.Play();
-            UpdatePreviewPlayback();
-            LayoutLoopHandles();
+            UpdateMediaTimer();
+            UpdateViewerToggle();
+            RefreshViewerTabs();
         });
-        player.PlaybackSession.PlaybackStateChanged += (_, _) => DispatcherQueue.TryEnqueue(() =>
+        player.PlaybackSession.PlaybackStateChanged += (_, _) =>
+            DispatcherQueue.TryEnqueue(() =>
         {
-            if (previewPlayer != player) return;
-            UpdatePreviewPlayback();
-            if (player.PlaybackSession.PlaybackState == MediaPlaybackState.Playing)
+            if (session.Disposed || session.Player != player) return;
+            UpdateMediaTimer();
+            UpdateViewerToggle();
+            RefreshViewerTabs();
+            if (IsActiveMediaSession(session))
             {
-                previewPlaybackTimer.Start();
-            }
-            else
-            {
-                previewPlaybackTimer.Stop();
+                UpdatePreviewPlayback();
             }
         });
         player.MediaEnded += (_, _) => DispatcherQueue.TryEnqueue(() =>
         {
-            // previewPlayer identity is the double-advance guard: the
-            // first advance replaces the player, so a second queued
-            // MediaEnded for the old one no-ops. The timer never advances.
-            if (previewPlayer != player)
+            // Player identity is the double-advance guard: advancing
+            // replaces the session, so a second queued MediaEnded for
+            // the old player no-ops. The timer never advances.
+            if (session.Disposed || session.Player != player)
             {
                 return;
             }
-            if (PreviewLoop.IsChecked == true)
+            if (session.LoopEnabled)
             {
                 // Loop (whole file or region) never advances. A region
-                // ending at the natural end (only the start handle moved)
-                // loops from here; the timer handles earlier ends.
-                if (!PreviewLoopRegionActive)
+                // ending at the natural end (only the start handle
+                // moved) loops from here; the timer handles earlier
+                // ends, in background tabs too.
+                if (!session.LoopRegionActive)
                 {
                     return;
                 }
                 player.PlaybackSession.Position =
-                    TimeSpan.FromSeconds(previewLoopStart ?? 0);
-                previewLastPosition = previewLoopStart ?? 0;
+                    TimeSpan.FromSeconds(session.LoopStart ?? 0);
+                session.LastPosition = session.LoopStart ?? 0;
                 player.Play();
                 return;
             }
-            // Play next on: play the next audio/video in the folder,
-            // regardless of Autoplay (that only gates starting playback
-            // when a file is selected manually). Play next off (or no
-            // next file): stop here.
+            // Play next on: play the next audio/video in the folder in
+            // this session's tab, active or background, regardless of
+            // Autoplay (that only gates starting playback when a file
+            // is selected manually). Play next off (or no next file):
+            // stop here.
             if (PreviewPlayNext.IsChecked == true)
             {
-                AdvanceToNextPreviewMedia();
+                AdvanceMediaSession(session);
+            }
+            else
+            {
+                UpdateMediaTimer();
+                UpdateViewerToggle();
+                RefreshViewerTabs();
             }
         });
         player.MediaFailed += (_, _) => DispatcherQueue.TryEnqueue(() =>
         {
-            if (previewPlayer != player) return;
-            StopPreviewMedia();
-            PreviewState.Text = $"{mediaKind} preview unavailable";
+            if (session.Disposed || session.Player != player) return;
+            bool wasActive = IsActiveMediaSession(session);
+            int index = viewerMediaSessions.IndexOf(session);
+            if (index >= 0)
+            {
+                viewerMediaSessions[index] = null;
+            }
+            DisposeMediaSession(session);
+            if (wasActive)
+            {
+                DetachPreviewMediaSurface();
+                PreviewState.Text =
+                    $"{(session.Audio ? "Audio" : "Video")} preview unavailable";
+            }
         });
         try
         {
-            PreviewMedia.SetMediaPlayer(player);
-            PreviewMedia.Visibility = Visibility.Visible;
-            previewMediaDetailsWide = true;
-            if (PreviewPoppedOut || previewDock == PreviewDock.Bottom)
-            {
-                PreviewCard.MinHeight = 169;
-                PreviewDetailsColumn.Width = new GridLength(302);
-            }
-            PreviewTime.Text = MediaDisplay.PlaybackTime(TimeSpan.Zero, TimeSpan.Zero);
-            PreviewPlaybackControls.Visibility = Visibility.Visible;
             player.Source = MediaSource.CreateFromStorageFile(file);
         }
         catch
         {
-            StopPreviewMedia();
+            int index = viewerMediaSessions.IndexOf(session);
+            if (index >= 0)
+            {
+                viewerMediaSessions[index] = null;
+            }
+            DisposeMediaSession(session);
             throw;
         }
     }
 
-    private void StopPreviewMedia()
+    /// <summary>Show a session on the card: surface, controls, loop and
+    /// speed UI all reflect this tab. Other sessions keep playing
+    /// detached from the surface.</summary>
+    private void AttachMediaSession(ViewerMediaSession session)
+    {
+        string mediaKind = session.Audio ? "Audio" : "Video";
+        PreviewSize.Text = $"{mediaKind} · {Path.GetExtension(session.Path).TrimStart('.').ToUpperInvariant()} · {session.Size}";
+        AutomationProperties.SetName(PreviewMedia, $"{mediaKind} preview");
+        PreviewLoop.IsChecked = session.LoopEnabled;
+        PreviewSpeedButtonText();
+        PreviewMedia.SetMediaPlayer(session.Player);
+        PreviewMedia.Visibility = Visibility.Visible;
+        previewMediaDetailsWide = true;
+        if (PreviewPoppedOut || previewDock == PreviewDock.Bottom)
+        {
+            PreviewCard.MinHeight = 169;
+            PreviewDetailsColumn.Width = new GridLength(302);
+        }
+        PreviewPlaybackControls.Visibility = Visibility.Visible;
+        PreviewPlay.IsEnabled = PreviewSkipBack.IsEnabled =
+            PreviewSkipForward.IsEnabled = session.Opened;
+        if (!session.Opened)
+        {
+            PreviewTime.Text = MediaDisplay.PlaybackTime(TimeSpan.Zero, TimeSpan.Zero);
+            PreviewPlay.Content = "Play";
+            PreviewSeek.IsEnabled = false;
+        }
+        UpdatePreviewPlayback();
+        LayoutLoopHandles();
+    }
+
+    /// <summary>Take media off the card (tab switch to non-media, empty
+    /// tab, failure) without stopping any session: background tabs
+    /// keep playing, detached from the surface.</summary>
+    private void DetachPreviewMediaSurface()
     {
         PreviewMedia.Visibility = PreviewPlaybackControls.Visibility = Visibility.Collapsed;
         previewMediaDetailsWide = false;
@@ -1696,17 +1950,28 @@ public sealed partial class BrowserPane
             SavePlaybackSetting(VolumeSetting, "volume", true, ((int)PreviewVolume.Value).ToString());
             previewVolumeChanged = false;
         }
-        previewPlaybackTimer.Stop();
-        UpdateViewerToggle();
+        PreviewMedia.SetMediaPlayer(null);
         PreviewPlay.Content = "Play";
         PreviewPlay.IsEnabled = PreviewSeek.IsEnabled =
             PreviewSkipBack.IsEnabled = PreviewSkipForward.IsEnabled = false;
-        if (previewPlayer is not { } player) return;
-        previewPlayer = null;
-        PreviewMedia.SetMediaPlayer(null);
-        var source = player.Source as MediaSource;
-        player.Dispose();
-        source?.Dispose();
+        UpdateViewerToggle();
+    }
+
+    /// <summary>App shutdown only: stop and dispose every tab's
+    /// player. Tab switches and hiding never call this.</summary>
+    private void StopPreviewMedia()
+    {
+        DetachPreviewMediaSurface();
+        foreach (ViewerMediaSession? session in viewerMediaSessions.ToArray())
+        {
+            DisposeMediaSession(session);
+        }
+        for (int i = 0; i < viewerMediaSessions.Count; i++)
+        {
+            viewerMediaSessions[i] = null;
+        }
+        previewPlaybackTimer.Stop();
+        UpdateViewerToggle();
     }
 
     private void TogglePreviewAutoplay(object sender, RoutedEventArgs args)
@@ -1718,10 +1983,18 @@ public sealed partial class BrowserPane
 
     private void TogglePreviewLoop(object sender, RoutedEventArgs args)
     {
+        // Loop is per tab: this sets the active tab's session only.
+        // The remembered setting is the default for a session first
+        // created for a tab that already held its file.
         bool enabled = PreviewLoop.IsChecked == true;
-        if (previewPlayer is { } player)
+        previewLoopDefault = enabled;
+        if (ActiveMediaSession is { } session)
         {
-            player.IsLoopingEnabled = enabled && !PreviewLoopRegionActive;
+            session.LoopEnabled = enabled;
+            if (session.Player is { } player)
+            {
+                player.IsLoopingEnabled = enabled && !session.LoopRegionActive;
+            }
         }
         SavePlaybackSetting(LoopSetting, "Loop", enabled);
         LayoutLoopHandles();
@@ -1770,8 +2043,14 @@ public sealed partial class BrowserPane
 
     private void ChangePreviewVolume(object sender, RangeBaseValueChangedEventArgs args)
     {
-        if (previewPlayer is not { } player) return;
-        player.Volume = args.NewValue / 100;
+        // Volume is global: every tab's player follows the slider.
+        foreach (ViewerMediaSession? session in viewerMediaSessions)
+        {
+            if (session?.Player is { } player)
+            {
+                player.Volume = args.NewValue / 100;
+            }
+        }
         previewVolumeChanged = true;
     }
 
@@ -1799,25 +2078,45 @@ public sealed partial class BrowserPane
         else player.Play();
     }
 
+    /// <summary>Region loop for one session, active or background:
+    /// crossing the end handle jumps back to the start handle. Only a
+    /// crossing counts, so seeking past the end on purpose plays on
+    /// from there and loops at the natural end.</summary>
+    private static void ServiceLoopRegion(ViewerMediaSession media)
+    {
+        if (media.Player is not { } player)
+        {
+            return;
+        }
+        var session = player.PlaybackSession;
+        double position = session.Position.TotalSeconds;
+        double regionEnd = media.LoopEnd ?? session.NaturalDuration.TotalSeconds;
+        if (media.LoopEnabled && media.LoopRegionActive &&
+            session.PlaybackState == MediaPlaybackState.Playing &&
+            media.LoopEnd is not null &&
+            position >= regionEnd && media.LastPosition < regionEnd)
+        {
+            session.Position = TimeSpan.FromSeconds(media.LoopStart ?? 0);
+            position = media.LoopStart ?? 0;
+        }
+        media.LastPosition = position;
+    }
+
     private void UpdatePreviewPlayback()
     {
+        // The 100ms timer services every playing session's loop
+        // region; only the active tab drives the controls.
+        foreach (ViewerMediaSession? media in viewerMediaSessions)
+        {
+            if (media is not null)
+            {
+                ServiceLoopRegion(media);
+            }
+        }
         UpdateViewerToggle();
+        RefreshViewerTabs();
         if (previewPlayer is not { } player) return;
         var session = player.PlaybackSession;
-        // Region loop: crossing the end handle jumps back to the start
-        // handle. Only a crossing counts, so seeking past the end on
-        // purpose plays on from there and loops at the natural end.
-        double position = session.Position.TotalSeconds;
-        double regionEnd = previewLoopEnd ?? session.NaturalDuration.TotalSeconds;
-        if (PreviewLoop.IsChecked == true && PreviewLoopRegionActive &&
-            session.PlaybackState == MediaPlaybackState.Playing &&
-            previewLoopEnd is not null &&
-            position >= regionEnd && previewLastPosition < regionEnd)
-        {
-            session.Position = TimeSpan.FromSeconds(previewLoopStart ?? 0);
-            position = previewLoopStart ?? 0;
-        }
-        previewLastPosition = position;
         PreviewPlay.Content = session.PlaybackState == MediaPlaybackState.Playing ? "Pause" : "Play";
         PreviewTime.Text = MediaDisplay.PlaybackTime(session.Position, session.NaturalDuration);
         double duration = session.NaturalDuration.TotalSeconds;
@@ -1863,26 +2162,38 @@ public sealed partial class BrowserPane
     // --- Play next: advance to the next audio/video in the folder ---
 
     /// <summary>When a song/video ends with Play next on and Loop off,
-    /// jump to the next audio-or-video file in the folder and play it.
-    /// The active tab changes to the target in place, like wheel
-    /// cycling. No wrap at the end; no next file means stop.</summary>
-    private void AdvanceToNextPreviewMedia()
+    /// jump to the next audio-or-video file in the folder and play it
+    /// in that session's tab, active or background. No wrap at the
+    /// end; no next file means stop.</summary>
+    private void AdvanceMediaSession(ViewerMediaSession session)
     {
-        if (previewPath is not { } path || IsTransferring)
+        int index = viewerMediaSessions.IndexOf(session);
+        if (index < 0 || IsTransferring)
         {
             return;
         }
         (string? _, string? next, FolderColumn? column) =
-            PreviewMediaNeighbors(path);
+            PreviewMediaNeighbors(session.Path);
         if (next is not { } target)
         {
+            UpdateMediaTimer();
+            UpdateViewerToggle();
+            RefreshViewerTabs();
             return;
         }
-        // Keep column selection in sync when the target is listed, like
-        // wheel browsing does, so selection and viewer stay together.
-        // Record the target before syncing selection: the render that
-        // selection triggers must see no selection change, or it would
-        // treat this as a fresh pick and reopen a hidden viewer.
+        if (index != activeViewerTabIndex)
+        {
+            // Background tab: retitle it and keep playing there. Column
+            // selection and the shown tab are untouched.
+            _ = AdvanceBackgroundMediaSession(session, target);
+            return;
+        }
+        // Active tab (possibly hidden): keep column selection in sync
+        // when the target is listed, like wheel browsing does, so
+        // selection and viewer stay together. Record the target before
+        // syncing selection: the render that selection triggers must
+        // see no selection change, or it would treat this as a fresh
+        // pick and reopen a hidden viewer.
         previewDismissedPath = null;
         lastSelectedPreviewPath = target;
         previewPlayWhenOpenedPath = target;
@@ -1897,6 +2208,62 @@ public sealed partial class BrowserPane
         }
         ChangeActiveViewerTab(target);
         ScheduleRender();
+    }
+
+    private async Task AdvanceBackgroundMediaSession(
+        ViewerMediaSession session, string target)
+    {
+        int index = viewerMediaSessions.IndexOf(session);
+        if (index < 0)
+        {
+            return;
+        }
+        // New file into the tab: loop/speed reset, like any replacement.
+        var next = new ViewerMediaSession(target) { PlayWhenOpened = true };
+        viewerTabs[index] = target;
+        viewerMediaSessions[index] = next;
+        DisposeMediaSession(session);
+        SaveViewerTabs();
+        RefreshViewerTabs();
+        try
+        {
+            long bytes = await Task.Run(() =>
+            {
+                LocalPaths.RequireOrdinaryPath(target);
+                return new FileInfo(target).Length;
+            });
+            StorageFile file = await StorageFile.GetFileFromPathAsync(target);
+            // The tab may have been closed/replaced while fetching;
+            // reorder keeps the session object, so identity is the check.
+            if (next.Disposed || !viewerMediaSessions.Contains(next))
+            {
+                return;
+            }
+            string extension = Path.GetExtension(target);
+            next.Audio = MarkdownMedia.AudioExtensions.Contains(extension);
+            next.Size = MediaDisplay.FileSize(bytes);
+            next.DragFile = file;
+            StartMediaSession(next, file);
+            if (IsActiveMediaSession(next))
+            {
+                // Became active while fetching: show it. (Its content
+                // load will attach the same session.)
+                AttachMediaSession(next);
+            }
+            UpdateMediaTimer();
+            UpdateViewerToggle();
+            RefreshViewerTabs();
+        }
+        catch (Exception error) when (IsFileError(error) || error is COMException or InvalidOperationException)
+        {
+            int slot = viewerMediaSessions.IndexOf(next);
+            if (slot >= 0)
+            {
+                viewerMediaSessions[slot] = null;
+            }
+            DisposeMediaSession(next);
+            RefreshViewerTabs();
+        }
     }
 
     /// <summary>Audio-or-video neighbors of a file, in the
@@ -2005,7 +2372,13 @@ public sealed partial class BrowserPane
     {
         previewMuted = PreviewMute.IsChecked == true;
         PreviewMuteIcon.Glyph = previewMuted ? "\uE74F" : "\uE767";
-        if (previewPlayer is { } player) player.IsMuted = previewMuted;
+        foreach (ViewerMediaSession? session in viewerMediaSessions)
+        {
+            if (session?.Player is { } player)
+            {
+                player.IsMuted = previewMuted;
+            }
+        }
     }
 
     // --- Loop region handles on the seek bar ---
@@ -2049,7 +2422,7 @@ public sealed partial class BrowserPane
             ? Visibility.Visible : Visibility.Collapsed;
         PreviewLoopStartLabel.Visibility = labelVisibility;
         PreviewLoopEndLabel.Visibility = labelVisibility;
-        double handleOpacity = PreviewLoop.IsChecked == true ? 1 : 0.55;
+        double handleOpacity = ActiveMediaSession?.LoopEnabled == true ? 1 : 0.55;
         PreviewLoopStartHandle.Opacity = handleOpacity;
         PreviewLoopEndHandle.Opacity = handleOpacity;
         PreviewLoopRegion.Width = Math.Max(0, endX - startX);
@@ -2128,39 +2501,21 @@ public sealed partial class BrowserPane
             double value = Math.Clamp(seconds, Math.Min(duration, start + gap), duration);
             previewLoopEnd = value >= duration - snap ? null : value;
         }
-        if (PreviewLoopRegionActive && PreviewLoop.IsChecked != true)
+        if (ActiveMediaSession is { } media)
         {
-            // Shrinking the region is opting into looping.
-            PreviewLoop.IsChecked = true;
-            SavePlaybackSetting(LoopSetting, "Loop", true);
-        }
-        if (previewPlayer is { } player)
-        {
-            player.IsLoopingEnabled =
-                PreviewLoop.IsChecked == true && !PreviewLoopRegionActive;
-        }
-        LayoutLoopHandles();
-    }
-
-    // Loop and speed are opt-in per file. Hiding and re-showing the same
-    // file keeps them; loading any different file resets both.
-    private void ResetPreviewPlaybackOptions(string? path)
-    {
-        if (path is null || previewLoadedPath is null ||
-            LocalPaths.Comparer.Equals(previewLoadedPath, path))
-        {
-            previewLoadedPath ??= path;
-            return;
-        }
-        previewLoadedPath = path;
-        previewLoopStart = previewLoopEnd = null;
-        previewLoopHandle = null;
-        previewSpeedIndex = 0;
-        PreviewSpeedButtonText();
-        if (PreviewLoop.IsChecked == true)
-        {
-            PreviewLoop.IsChecked = false;
-            SavePlaybackSetting(LoopSetting, "Loop", false);
+            if (media.LoopRegionActive && !media.LoopEnabled)
+            {
+                // Shrinking the region is opting into looping.
+                media.LoopEnabled = true;
+                PreviewLoop.IsChecked = true;
+                previewLoopDefault = true;
+                SavePlaybackSetting(LoopSetting, "Loop", true);
+            }
+            if (media.Player is { } player)
+            {
+                player.IsLoopingEnabled =
+                    media.LoopEnabled && !media.LoopRegionActive;
+            }
         }
         LayoutLoopHandles();
     }
@@ -2175,9 +2530,9 @@ public sealed partial class BrowserPane
         HideViewer();
 
     /// <summary>Card x and eye-off share this: tabs and the loaded tab
-    /// are kept, media keeps playing (dot on the eye), and renders do
-    /// not reopen it. While popped out the x still docks back hidden
-    /// and unloads, as before.</summary>
+    /// are kept, every tab's media keeps playing (dot on the eye), and
+    /// renders do not reopen it. While popped out the x docks back
+    /// hidden, also keeping playback.</summary>
     private void HideViewer()
     {
         if (inlineDocument is { IsDirty: true } document)
@@ -2186,9 +2541,10 @@ public sealed partial class BrowserPane
         }
         if (PreviewPoppedOut)
         {
+            CaptureTextPosition(save: true);
             previewDismissedPath = previewPath;
-            previewPath = null;
-            LoadImagePreview(null);
+            previewDockHiddenOnClose = true;
+            previewWindow!.Close();
             return;
         }
         CaptureTextPosition(save: true);
@@ -2226,6 +2582,7 @@ public sealed partial class BrowserPane
             // Nothing open: an empty tab, so the eye always opens
             // something ready for a file click.
             viewerTabs.Add(null);
+            viewerMediaSessions.Add(null);
             ActivateViewerTab(0);
             return;
         }
@@ -2344,6 +2701,8 @@ public sealed partial class BrowserPane
 
     private async void LoadImagePreview(string? path, bool emptyTab = false)
     {
+        previewLoadedTabIndex = path is null && !emptyTab
+            ? -1 : activeViewerTabIndex;
         // A play-next request only applies to its own file.
         if (!LocalPaths.Comparer.Equals(previewPlayWhenOpenedPath, path))
         {
@@ -2358,8 +2717,10 @@ public sealed partial class BrowserPane
         if (PreviewImage.Source is BitmapImage { IsPlaying: true } previousAnimation) previousAnimation.Stop();
         PreviewImage.Source = null;
         previewDragFile = null;
-        StopPreviewMedia();
-        ResetPreviewPlaybackOptions(path);
+        // Detach only: the outgoing tab's session (and every other
+        // tab's) keeps playing in the background.
+        DetachPreviewMediaSurface();
+        previewLoopHandle = null;
         // Detach the shown document first so clearing the page cannot edit
         // the previous file's buffer; a dirty buffer stays in inlineBuffers.
         inlineDocument = null;
@@ -2378,7 +2739,8 @@ public sealed partial class BrowserPane
         PreviewOpenWith.IsEnabled = path is not null;
         if (path is null && emptyTab)
         {
-            // A fresh + tab: media stopped above, details cleared, just
+            // A fresh + tab: surface detached above (other tabs keep
+            // playing), details cleared, just
             // the prompt in the frame. The card stays open (and popped
             // out, if it was) waiting for a file click to fill the tab.
             previewWheelDelta = 0;
@@ -2434,6 +2796,19 @@ public sealed partial class BrowserPane
         PreviewCard.Visibility = viewerHidden
             ? Visibility.Collapsed : Visibility.Visible;
         ApplyPreviewDock();
+        // Tab switch back to a media tab that already has a session:
+        // attach its player as-is (position, loop, speed intact)
+        // instead of reloading the file.
+        EnsureViewerMediaSessions();
+        if (ActiveMediaSession is { Player: not null } existing &&
+            LocalPaths.Comparer.Equals(existing.Path, path))
+        {
+            previewDragFile = existing.DragFile;
+            PreviewState.Text = "";
+            ToolTipService.SetToolTip(PreviewSize, null);
+            AttachMediaSession(existing);
+            return;
+        }
         using var work = new CancellationTokenSource();
         previewWork = work;
         try

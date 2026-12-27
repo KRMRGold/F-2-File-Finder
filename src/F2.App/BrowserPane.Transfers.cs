@@ -278,6 +278,12 @@ public sealed partial class BrowserPane
             if (!LocalPaths.Comparer.Equals(moved, tab))
             {
                 viewerTabs[i] = moved;
+                // The tab's media session follows it, still playing.
+                EnsureViewerMediaSessions();
+                if (viewerMediaSessions[i] is { } session)
+                {
+                    session.Path = moved;
+                }
                 viewerMoved = true;
             }
         }
