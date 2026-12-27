@@ -97,6 +97,7 @@
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
             <Button x:Name="BackButton" Style="{StaticResource ToolbarIcon}" Click="GoBack"
@@ -170,7 +171,17 @@
                              Fill="{ThemeResource AccentTextFillColorPrimaryBrush}" />
                 </Grid>
             </ToggleButton>
-            <StackPanel Grid.Column="12" Orientation="Horizontal" Spacing="4">
+            <ToggleButton x:Name="ViewerToggle" Grid.Column="12" Width="27" Height="27"
+                          MinWidth="0" MinHeight="0" Padding="0" Click="ToggleViewer"
+                          ToolTipService.ToolTip="Viewer" AutomationProperties.Name="Toggle viewer">
+                <Grid>
+                    <FontIcon Glyph="&#xE7B3;" FontSize="14" />
+                    <Ellipse x:Name="ViewerPlayingDot" Width="6" Height="6" Opacity="0"
+                             HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,1,1,0"
+                             Fill="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                </Grid>
+            </ToggleButton>
+            <StackPanel Grid.Column="13" Orientation="Horizontal" Spacing="4">
                 <Button x:Name="RecycleBinButton" Style="{StaticResource ToolbarIcon}" Click="OpenRecycleColumn"
                         ToolTipService.ToolTip="Open Recycle Bin" AutomationProperties.Name="Open Recycle Bin">
                     <FontIcon FontFamily="Segoe UI Symbol" Glyph="&#x267B;" FontSize="16" />

@@ -69,6 +69,13 @@ public sealed partial class BrowserPane
     // suppressed so they never switch or close the viewer.
     private string? previewDismissedPath;
     private bool previewRightClickSuppressed;
+    // Hidden via the card x or the toolbar eye: the loaded tab stays
+    // loaded (media keeps playing, dot on the eye), it just is not
+    // shown. Play-next advance while hidden loads the next file into
+    // the active tab without reopening the card; explicit clicks,
+    // tab switches and the eye clear this and show it again.
+    private bool viewerHidden;
+    private bool previewContentLoaded;
     private int previewWheelDelta;
 
     // Viewer tabs are slots, like terminal sessions: clicking/selecting
@@ -198,6 +205,7 @@ public sealed partial class BrowserPane
     {
         // Double-click/Enter loads the file into the active tab
         // (reopening the viewer after the x too), then puts the caret in.
+        viewerHidden = false;
         previewDismissedPath = null;
         lastSelectedPreviewPath = path;
         ChangeActiveViewerTab(path);
@@ -220,6 +228,7 @@ public sealed partial class BrowserPane
     internal void ShowPreviewForTap(string path)
     {
         previewRightClickSuppressed = false;
+        viewerHidden = false;
         previewDismissedPath = null;
         lastSelectedPreviewPath = path;
         ChangeActiveViewerTab(path);
@@ -246,14 +255,21 @@ public sealed partial class BrowserPane
         {
             return;
         }
+        viewerHidden = false;
         previewDismissedPath = null;
         activeViewerTabIndex = index;
         string? path = viewerTabs[index];
-        if (!LocalPaths.Comparer.Equals(previewPath, path) ||
-            PreviewCard.Visibility != Visibility.Visible)
+        if (!LocalPaths.Comparer.Equals(previewPath, path) || !previewContentLoaded)
         {
             previewPath = path;
             LoadImagePreview(path, emptyTab: path is null);
+        }
+        else if (PreviewCard.Visibility != Visibility.Visible && !PreviewPoppedOut)
+        {
+            // Same tab still loaded from before the hide: show it as-is
+            // so playing media and caret/scroll carry on untouched.
+            PreviewCard.Visibility = Visibility.Visible;
+            ApplyPreviewDock();
         }
         SaveViewerTabs();
         RefreshViewerTabs();
@@ -285,11 +301,16 @@ public sealed partial class BrowserPane
         }
         previewDismissedPath = null;
         lastSelectedPreviewPath = path;
-        if (!LocalPaths.Comparer.Equals(previewPath, path) ||
-            PreviewCard.Visibility != Visibility.Visible)
+        if (!LocalPaths.Comparer.Equals(previewPath, path) || !previewContentLoaded)
         {
             previewPath = path;
             LoadImagePreview(path);
+        }
+        else if (!viewerHidden && PreviewCard.Visibility != Visibility.Visible &&
+            !PreviewPoppedOut)
+        {
+            PreviewCard.Visibility = Visibility.Visible;
+            ApplyPreviewDock();
         }
         SaveViewerTabs();
         RefreshViewerTabs();
@@ -805,6 +826,24 @@ public sealed partial class BrowserPane
             PreviewDetails.VerticalAlignment = VerticalAlignment.Top;
         }
         UpdatePreviewResizeThumbs();
+        UpdateViewerToggle();
+    }
+
+    /// <summary>Eye toggle state, centralized here and in the playback
+    /// updates: checked while the viewer is shown or popped out, dot
+    /// while media plays with the viewer hidden. Setting IsChecked in
+    /// code does not fire Click, so there is no feedback loop.</summary>
+    private void UpdateViewerToggle()
+    {
+        bool open = PreviewPoppedOut ||
+            PreviewCard.Visibility == Visibility.Visible;
+        ViewerToggle.IsChecked = open;
+        bool playing = previewPlayer?.PlaybackSession.PlaybackState ==
+            MediaPlaybackState.Playing;
+        ViewerPlayingDot.Opacity = !open && playing ? 1 : 0;
+        string tip = PreviewPoppedOut ? "Viewer (popped out)"
+            : open ? "Hide viewer" : "Viewer";
+        ToolTipService.SetToolTip(ViewerToggle, tip);
     }
 
     private void UpdatePreviewResizeThumbs()
@@ -1038,6 +1077,7 @@ public sealed partial class BrowserPane
         {
             return;
         }
+        viewerHidden = false;
         previewDismissedPath = null;
         ChangeActiveViewerTab(path);
     }
@@ -1370,6 +1410,7 @@ public sealed partial class BrowserPane
             previewVolumeChanged = false;
         }
         previewPlaybackTimer.Stop();
+        UpdateViewerToggle();
         PreviewPlay.Content = "Play";
         PreviewPlay.IsEnabled = PreviewSeek.IsEnabled =
             PreviewSkipBack.IsEnabled = PreviewSkipForward.IsEnabled = false;
@@ -1473,6 +1514,7 @@ public sealed partial class BrowserPane
 
     private void UpdatePreviewPlayback()
     {
+        UpdateViewerToggle();
         if (previewPlayer is not { } player) return;
         var session = player.PlaybackSession;
         // Region loop: crossing the end handle jumps back to the start
@@ -1551,6 +1593,12 @@ public sealed partial class BrowserPane
         }
         // Keep column selection in sync when the target is listed, like
         // wheel browsing does, so selection and viewer stay together.
+        // Record the target before syncing selection: the render that
+        // selection triggers must see no selection change, or it would
+        // treat this as a fresh pick and reopen a hidden viewer.
+        previewDismissedPath = null;
+        lastSelectedPreviewPath = target;
+        previewPlayWhenOpenedPath = target;
         BrowserRow? row = column?.Rows.FirstOrDefault(candidate =>
             LocalPaths.Comparer.Equals(candidate.Entry.Path, target));
         if (column is not null && row is not null)
@@ -1560,9 +1608,6 @@ public sealed partial class BrowserPane
             navigation.Focus(target);
             column.List.ScrollIntoView(row);
         }
-        previewDismissedPath = null;
-        lastSelectedPreviewPath = target;
-        previewPlayWhenOpenedPath = target;
         ChangeActiveViewerTab(target);
         ScheduleRender();
     }
@@ -1839,16 +1884,68 @@ public sealed partial class BrowserPane
         pdfWheelDelta = 0;
     }
 
-    private void HideImagePreview(object sender, RoutedEventArgs args)
+    private void HideImagePreview(object sender, RoutedEventArgs args) =>
+        HideViewer();
+
+    /// <summary>Card x and eye-off share this: tabs and the loaded tab
+    /// are kept, media keeps playing (dot on the eye), and renders do
+    /// not reopen it. While popped out the x still docks back hidden
+    /// and unloads, as before.</summary>
+    private void HideViewer()
     {
         if (inlineDocument is { IsDirty: true } document)
         {
             ShowNotice($"Unsaved changes to {document.Name} are kept. Select the file again to save them.");
         }
-        // Tabs are kept; clicking a file reopens into the active tab.
+        if (PreviewPoppedOut)
+        {
+            previewDismissedPath = previewPath;
+            previewPath = null;
+            LoadImagePreview(null);
+            return;
+        }
+        CaptureTextPosition(save: true);
         previewDismissedPath = previewPath;
-        previewPath = null;
-        LoadImagePreview(null);
+        viewerHidden = true;
+        PreviewCard.Visibility = Visibility.Collapsed;
+        ApplyPreviewDock();
+    }
+
+    private void ToggleViewer(object sender, RoutedEventArgs args)
+    {
+        if (PreviewPoppedOut)
+        {
+            // Like the terminal toggle: bring the pop-out forward and
+            // stay checked while it is out.
+            ViewerToggle.IsChecked = true;
+            previewWindow!.Activate();
+            return;
+        }
+        if (PreviewCard.Visibility == Visibility.Visible)
+        {
+            HideViewer();
+            ViewerToggle.Focus(FocusState.Programmatic);
+            return;
+        }
+        ShowViewer();
+    }
+
+    private void ShowViewer()
+    {
+        viewerHidden = false;
+        previewDismissedPath = null;
+        if (viewerTabs.Count == 0)
+        {
+            // Nothing open: an empty tab, so the eye always opens
+            // something ready for a file click.
+            viewerTabs.Add(null);
+            ActivateViewerTab(0);
+            return;
+        }
+        int index = activeViewerTabIndex >= 0 &&
+            activeViewerTabIndex < viewerTabs.Count
+            ? activeViewerTabIndex : viewerTabs.Count - 1;
+        ActivateViewerTab(index);
     }
 
     private void TogglePreviewPopOut(object sender, RoutedEventArgs args)
@@ -1869,6 +1966,7 @@ public sealed partial class BrowserPane
         {
             return;
         }
+        viewerHidden = false;
         bool restoreCaret = InlinePageFocused;
         previewCardChildIndex = BrowserLayout.Children.IndexOf(PreviewCard);
         BrowserLayout.Children.Remove(PreviewCard);
@@ -1937,6 +2035,7 @@ public sealed partial class BrowserPane
         BrowserLayout.Children.Insert(
             Math.Clamp(previewCardChildIndex, 0, BrowserLayout.Children.Count),
             PreviewCard);
+        viewerHidden = hidden;
         PreviewCard.Visibility = hidden
             ? Visibility.Collapsed : Visibility.Visible;
         ApplyPreviewDock();
@@ -2001,13 +2100,17 @@ public sealed partial class BrowserPane
             {
                 emptyPopOut.Title = "Viewer \u2014 F-2";
             }
-            PreviewCard.Visibility = Visibility.Visible;
+            previewContentLoaded = true;
+            PreviewCard.Visibility = viewerHidden
+                ? Visibility.Collapsed : Visibility.Visible;
             ApplyPreviewDock();
             return;
         }
         if (path is null)
         {
             previewWheelDelta = 0;
+            previewContentLoaded = false;
+            viewerHidden = false;
             PreviewCard.Visibility = Visibility.Collapsed;
             if (PreviewPoppedOut)
             {
@@ -2039,7 +2142,10 @@ public sealed partial class BrowserPane
             : "Double-click to open. Drag to copy the original file.");
         AutomationProperties.SetName(PreviewText, $"Edit {name}");
         PreviewState.Text = "Loading preview…";
-        PreviewCard.Visibility = Visibility.Visible;
+        previewContentLoaded = true;
+        // Play-next advance while hidden loads without reopening.
+        PreviewCard.Visibility = viewerHidden
+            ? Visibility.Collapsed : Visibility.Visible;
         ApplyPreviewDock();
         using var work = new CancellationTokenSource();
         previewWork = work;
