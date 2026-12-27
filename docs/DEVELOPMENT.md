@@ -29,7 +29,7 @@ These are stage-specific supporting modules, not additional workflow versions or
 
 ### Current state
 
-- **Application candidate 0.38.0** targets Windows 11 x64. The preview card's text page is now the inline editor area for all text/code files (wider page, Save button, unsaved buffers kept per file), the editor pane remains for tabs/Markdown preview/Git conflicts, and the terminal + button gained a chevron menu for new Git Bash/PowerShell tabs, middle-click closes columns/tabs, workspaces save column layouts, and the terminal can pop out into its own window. The last full installation test was for 0.18.0.
+- **Application candidate 0.39.0** targets Windows 11 x64. The preview card's text page is now the inline editor area for all text/code files (wider page, Save button, unsaved buffers kept per file), the editor pane remains for tabs/Markdown preview/Git conflicts, and the terminal + button gained a chevron menu for new Git Bash/PowerShell tabs, middle-click closes columns/tabs, workspaces save column layouts, and the terminal can pop out into its own window. The last full installation test was for 0.18.0.
 - Each column has an inline tree, independent history, and an Up button. The workspace uses shared selection and cancellable reads to populate virtualized WinUI lists.
 - The browser supports local drive paths. Folder links are labeled and can be activated explicitly to open their resolved target as a new browsing root. To edit a linked file, browse to the original.
 - The editor supports multiple buffers and UTF-8 with or without BOM. It wraps lines to fit the resizable pane and prompts before closing a buffer with unsaved changes. Existing LF or CRLF is preserved. Mixed line endings, binary content, and files over the provisional 1 MiB limit are declined. Files without existing line breaks use LF when edited. A save compares Windows file identity and a content fingerprint and stages a same-directory replacement. A concurrent rename in the interval between the final check and replacement remains a limitation.
@@ -82,6 +82,10 @@ dotnet run --project .\tests\F2.Checks\F2.Checks.csproj
 ~~~
 
 For everyday operation, see the [usage guide](USAGE.md).
+
+### Verification for 0.39.0
+
+- 0.39.0: pinned viewer tabs plus one browse slot (Alex picked design A to replace the sticky-notes app). Tab bar at the top of the preview card (always shown while the card is open, 27px; bottom-dock default height grew 170 to 201 to fit it): pin button toggles the shown file as a pinned tab, pinned tabs show filename + dirty dot with x and middle-click close, browse slot is italic/dimmed with no x, active tab highlighted. Clicking files in the columns goes to the browse slot; clicking a pinned tab shows it without changing selection; wheel cycling only in the browse slot (text scroll and PDF page flip still work pinned). Closing the active pinned tab falls back to the browse file, else the next pinned tab, else hides the card; dirty buffers are kept with a notice. Pinned paths persist in LocalApplicationData F-2/viewer-tabs.json (restored as a list only, missing files skipped, viewer does not auto-open on launch). Text caret + scroll persist per file in F-2/viewer-positions.json (200-entry cap, most-recent first), captured on switch/hide and debounced on caret/scroll change, restored after load (scroll via the text box's inner ScrollViewer after layout; caret restore is the fallback). Core serialization in src/F2.Core/ViewerTabs.cs with checks (round-trip, corrupt JSON, dedupe, cap, most-recent upsert). Compile-read only on Linux; Alex's Windows check pending: pin todo, browse other files, tab back, restart restore, caret/scroll restore, middle-click close, dirty tab close, side-dock tab bar fit.
 
 ### Verification for 0.38.0
 

@@ -28,6 +28,10 @@ public sealed partial class BrowserPane
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "F-2", "volume.txt");
     private static readonly string DockSetting = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "F-2", "preview-dock.txt");
+    private static readonly string ViewerTabsSetting = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "F-2", "viewer-tabs.json");
+    private static readonly string ViewerPositionsSetting = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "F-2", "viewer-positions.json");
     private bool previewVolumeChanged;
 
     private readonly DispatcherQueueTimer previewPlaybackTimer;
@@ -61,6 +65,24 @@ public sealed partial class BrowserPane
     private bool previewRightClickSuppressed;
     private int previewWheelDelta;
 
+    // Pinned viewer tabs plus one browse slot. Browsing files fills the
+    // browse slot; pinned tabs stay put until closed. activePinnedPath is
+    // null while the browse slot is showing. Selection-driven updates only
+    // act when the selected previewable file actually changes, so renders
+    // never yank the viewer off a pinned tab back to the selection.
+    private readonly List<string> pinnedViewerTabs = [];
+    private string? browsePreviewPath;
+    private string? activePinnedPath;
+    private string? lastSelectedPreviewPath;
+    private string viewerTabsSignature = "";
+
+    // Remembered caret/scroll per text file, most recent first.
+    private IReadOnlyList<ViewerTextPosition> viewerPositions = [];
+    private string? textPositionPath;
+    private ScrollViewer? previewTextScroll;
+    private DispatcherQueueTimer? positionSaveTimer;
+    private bool restoringTextPosition;
+
     // The text page is the inline editor. Dirty buffers are kept per path so
     // wheeling or selecting away and back restores unsaved text; clean
     // documents are dropped and reloaded from disk on the next visit.
@@ -90,7 +112,7 @@ public sealed partial class BrowserPane
     private enum PreviewDock { Bottom, Left, Right }
     private PreviewDock previewDock = PreviewDock.Bottom;
     private double previewSideWidth = 340;
-    private double previewBottomHeight = 170;
+    private double previewBottomHeight = 201;
     private bool previewMediaDetailsWide;
 
     /// <summary>Set by MainWindow: is this file open in an editor tab?</summary>
@@ -152,17 +174,19 @@ public sealed partial class BrowserPane
     /// is an explicit request to see it).</summary>
     internal void FocusInlinePage(string path)
     {
-        if (previewPath is null && LocalPaths.Comparer.Equals(previewDismissedPath, path))
+        // Double-click/Enter in the columns is browsing: show it in the
+        // browse slot (reopening after the x too), then put the caret in.
+        previewDismissedPath = null;
+        lastSelectedPreviewPath = path;
+        ShowBrowsePreview(path);
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
         {
-            previewDismissedPath = null;
-            previewPath = path;
-            LoadImagePreview(path);
-        }
-        if (previewPath is { } shown && LocalPaths.Comparer.Equals(shown, path) &&
-            PreviewTextFrame.Visibility == Visibility.Visible)
-        {
-            PreviewText.Focus(FocusState.Programmatic);
-        }
+            if (LocalPaths.Comparer.Equals(previewPath, path) &&
+                PreviewTextFrame.Visibility == Visibility.Visible)
+            {
+                PreviewText.Focus(FocusState.Programmatic);
+            }
+        });
     }
 
     /// <summary>An explicit left tap on a previewable file always shows it,
@@ -171,15 +195,336 @@ public sealed partial class BrowserPane
     internal void ShowPreviewForTap(string path)
     {
         previewRightClickSuppressed = false;
-        if (LocalPaths.Comparer.Equals(previewDismissedPath, path))
-        {
-            previewDismissedPath = null;
-        }
+        previewDismissedPath = null;
+        lastSelectedPreviewPath = path;
+        ShowBrowsePreview(path);
+    }
+
+    /// <summary>Show a file in the browse slot, activating that tab. The
+    /// same file already showing (e.g. as a pinned tab) only switches the
+    /// active tab, without reloading it.</summary>
+    private void ShowBrowsePreview(string path)
+    {
+        browsePreviewPath = path;
+        activePinnedPath = null;
         if (!LocalPaths.Comparer.Equals(previewPath, path))
         {
             previewPath = path;
             LoadImagePreview(path);
         }
+        RefreshViewerTabs();
+    }
+
+    private void ActivatePinnedTab(string path)
+    {
+        previewDismissedPath = null;
+        activePinnedPath = path;
+        if (!LocalPaths.Comparer.Equals(previewPath, path))
+        {
+            previewPath = path;
+            LoadImagePreview(path);
+        }
+        RefreshViewerTabs();
+    }
+
+
+    private void TogglePreviewPin(object sender, RoutedEventArgs args)
+    {
+        if (previewPath is not { } path)
+        {
+            RefreshViewerTabs();
+            return;
+        }
+        if (pinnedViewerTabs.Any(pinned => LocalPaths.Comparer.Equals(pinned, path)))
+        {
+            ClosePinnedTab(path);
+            return;
+        }
+        pinnedViewerTabs.Add(path);
+        activePinnedPath = path;
+        SaveViewerTabs();
+        RefreshViewerTabs();
+    }
+
+    private void ClosePinnedTab(string path)
+    {
+        int index = pinnedViewerTabs.FindIndex(
+            pinned => LocalPaths.Comparer.Equals(pinned, path));
+        if (index < 0)
+        {
+            return;
+        }
+        bool wasActive = LocalPaths.Comparer.Equals(activePinnedPath, path);
+        pinnedViewerTabs.RemoveAt(index);
+        SaveViewerTabs();
+        if (HasDirtyInlineBuffer(path))
+        {
+            ShowNotice(
+                $"Unsaved changes to {Path.GetFileName(path)} are kept. Select the file again to save them.");
+        }
+        if (!wasActive)
+        {
+            RefreshViewerTabs();
+            return;
+        }
+        activePinnedPath = null;
+        if (browsePreviewPath is { } browse)
+        {
+            ShowBrowsePreview(browse);
+        }
+        else if (pinnedViewerTabs.Count > 0)
+        {
+            ActivatePinnedTab(pinnedViewerTabs[Math.Min(index, pinnedViewerTabs.Count - 1)]);
+        }
+        else
+        {
+            previewPath = null;
+            previewDismissedPath = null;
+            LoadImagePreview(null);
+            RefreshViewerTabs();
+        }
+    }
+
+    /// <summary>Rebuilds the tab bar; skipped when nothing it shows changed
+    /// (it is called on every inline-status update, i.e. every keystroke).</summary>
+    private void RefreshViewerTabs()
+    {
+        string signature = string.Join("\n", pinnedViewerTabs.Select(pinned =>
+                pinned + (HasDirtyInlineBuffer(pinned) ? " *" : ""))) +
+            $"|browse={browsePreviewPath}|active={activePinnedPath}|shown={previewPath}" +
+            $"|browseDirty={browsePreviewPath is { } browse && HasDirtyInlineBuffer(browse)}";
+        bool pinnedShown = previewPath is { } shown &&
+            pinnedViewerTabs.Any(pinned => LocalPaths.Comparer.Equals(pinned, shown));
+        PreviewPinButton.IsChecked = pinnedShown;
+        PreviewPinButton.IsEnabled = previewPath is not null;
+        string pinTip = pinnedShown ? "Unpin this tab" : "Pin this file as a tab";
+        ToolTipService.SetToolTip(PreviewPinButton, pinTip);
+        AutomationProperties.SetName(PreviewPinButton, pinTip);
+        if (signature == viewerTabsSignature)
+        {
+            return;
+        }
+        viewerTabsSignature = signature;
+
+        PreviewTabs.Children.Clear();
+        foreach (string pinned in pinnedViewerTabs)
+        {
+            string path = pinned;
+            var tab = MakeViewerTab(path, pinned: true,
+                active: LocalPaths.Comparer.Equals(activePinnedPath, path));
+            tab.Click += (_, _) => ActivatePinnedTab(path);
+            tab.AddHandler(PointerPressedEvent, new PointerEventHandler((_, args) =>
+            {
+                if (args.GetCurrentPoint(tab).Properties.IsMiddleButtonPressed)
+                {
+                    args.Handled = true;
+                    ClosePinnedTab(path);
+                }
+            }), handledEventsToo: true);
+            PreviewTabs.Children.Add(tab);
+            var close = new Button
+            {
+                Style = (Style)Resources["ToolbarIcon"],
+                Width = 20,
+                Content = new FontIcon { Glyph = "\uE711", FontSize = 9 },
+            };
+            AutomationProperties.SetName(close, $"Close pinned tab {Path.GetFileName(path)}");
+            ToolTipService.SetToolTip(close, "Close pinned tab");
+            close.Click += (_, _) => ClosePinnedTab(path);
+            PreviewTabs.Children.Add(close);
+        }
+        if (browsePreviewPath is { } browsePath)
+        {
+            var browseTab = MakeViewerTab(browsePath, pinned: false,
+                active: activePinnedPath is null &&
+                        LocalPaths.Comparer.Equals(previewPath, browsePath));
+            browseTab.Click += (_, _) => ShowBrowsePreview(browsePath);
+            PreviewTabs.Children.Add(browseTab);
+        }
+    }
+
+    private ToggleButton MakeViewerTab(string path, bool pinned, bool active)
+    {
+        string name = Path.GetFileName(path);
+        var label = new TextBlock
+        {
+            Text = HasDirtyInlineBuffer(path) ? $"{name} \u2022" : name,
+            FontSize = 12,
+            FontStyle = pinned ? Windows.UI.Text.FontStyle.Normal : Windows.UI.Text.FontStyle.Italic,
+            MaxWidth = 140,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var tab = new ToggleButton
+        {
+            Content = label,
+            Height = 27,
+            MinHeight = 0,
+            Padding = new Thickness(7, 0, 7, 0),
+            IsChecked = active,
+            Opacity = pinned || active ? 1 : 0.7,
+        };
+        AutomationProperties.SetName(tab,
+            pinned ? $"Pinned tab {name}" : $"Browsing {name}");
+        ToolTipService.SetToolTip(tab, pinned ? path : $"{path} (browsing)");
+        return tab;
+    }
+
+    private void LoadViewerTabs()
+    {
+        try
+        {
+            // Tabs are restored as a list only; the viewer does not open on
+            // launch just because pinned tabs exist. Missing files drop out.
+            foreach (string path in ViewerTabs.DeserializeTabs(File.ReadAllText(ViewerTabsSetting)))
+            {
+                if (File.Exists(path))
+                {
+                    pinnedViewerTabs.Add(path);
+                }
+            }
+        }
+        catch (Exception error) when (IsFileError(error))
+        {
+            // Missing or unreadable setting: no pinned tabs.
+        }
+    }
+
+    private void SaveViewerTabs() =>
+        SaveViewerSetting(ViewerTabsSetting, ViewerTabs.SerializeTabs(pinnedViewerTabs),
+            "Could not remember the pinned viewer tabs. They apply to this session only.");
+
+    private void LoadViewerPositions()
+    {
+        try
+        {
+            viewerPositions = ViewerTabs.DeserializePositions(
+                File.ReadAllText(ViewerPositionsSetting));
+        }
+        catch (Exception error) when (IsFileError(error))
+        {
+            viewerPositions = [];
+        }
+    }
+
+    private void SaveViewerPositions() =>
+        SaveViewerSetting(ViewerPositionsSetting,
+            ViewerTabs.SerializePositions(viewerPositions), notice: null);
+
+    private void SaveViewerSetting(string settingPath, string content, string? notice)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(settingPath)!);
+            File.WriteAllText(settingPath, content);
+        }
+        catch (Exception error) when (IsFileError(error))
+        {
+            if (notice is not null)
+            {
+                ShowNotice(notice);
+            }
+        }
+    }
+
+    private void SchedulePositionSave()
+    {
+        positionSaveTimer?.Stop();
+        positionSaveTimer?.Start();
+    }
+
+    /// <summary>Records caret + scroll for the text file currently on the
+    /// page. Called before any load replaces it, so switching tabs,
+    /// browsing away and hiding all keep the place.</summary>
+    private void CaptureTextPosition(bool save)
+    {
+        if (textPositionPath is not { } path ||
+            PreviewTextFrame.Visibility != Visibility.Visible)
+        {
+            return;
+        }
+        double scroll = FindPreviewTextScroll()?.VerticalOffset ??
+            viewerPositions.FirstOrDefault(position =>
+                LocalPaths.Comparer.Equals(position.Path, path))?.Scroll ?? 0;
+        viewerPositions = ViewerTabs.UpsertPosition(viewerPositions,
+            new ViewerTextPosition(path, PreviewText.SelectionStart, scroll));
+        if (save)
+        {
+            positionSaveTimer?.Stop();
+            SaveViewerPositions();
+        }
+    }
+
+    private void RestoreTextPosition(string path)
+    {
+        ViewerTextPosition? position = viewerPositions.FirstOrDefault(candidate =>
+            LocalPaths.Comparer.Equals(candidate.Path, path));
+        if (position is null)
+        {
+            return;
+        }
+        restoringTextPosition = true;
+        try
+        {
+            PreviewText.SelectionStart =
+                Math.Clamp(position.Caret, 0, PreviewText.Text.Length);
+            PreviewText.SelectionLength = 0;
+        }
+        finally
+        {
+            restoringTextPosition = false;
+        }
+        // Scroll after layout settles; if the inner scroller cannot be
+        // found yet, the restored caret is the fallback.
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+        {
+            if (LocalPaths.Comparer.Equals(textPositionPath, path) &&
+                PreviewTextFrame.Visibility == Visibility.Visible)
+            {
+                FindPreviewTextScroll()?.ChangeView(
+                    null, position.Scroll, null, disableAnimation: true);
+            }
+        });
+    }
+
+    private ScrollViewer? FindPreviewTextScroll()
+    {
+        if (previewTextScroll is not null)
+        {
+            return previewTextScroll;
+        }
+        previewTextScroll = FindDescendant<ScrollViewer>(PreviewText);
+        if (previewTextScroll is not null)
+        {
+            // Scrolling without moving the caret still counts as moving.
+            previewTextScroll.ViewChanged += (_, _) =>
+            {
+                if (!restoringTextPosition && textPositionPath is not null)
+                {
+                    CaptureTextPosition(save: false);
+                    SchedulePositionSave();
+                }
+            };
+        }
+        return previewTextScroll;
+    }
+
+    private static T? FindDescendant<T>(DependencyObject root) where T : DependencyObject
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            DependencyObject child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match)
+            {
+                return match;
+            }
+            if (FindDescendant<T>(child) is { } nested)
+            {
+                return nested;
+            }
+        }
+        return null;
     }
 
     internal void InitPreview()
@@ -191,6 +536,22 @@ public sealed partial class BrowserPane
         PreviewCard.AddHandler(PointerWheelChangedEvent,
             new PointerEventHandler(BrowseMediaWithWheel), handledEventsToo: true);
         PreviewText.TextChanged += PreviewTextChanged;
+        PreviewText.SelectionChanged += (_, _) =>
+        {
+            if (settingInlineText || restoringTextPosition || textPositionPath is null)
+            {
+                return;
+            }
+            CaptureTextPosition(save: false);
+            SchedulePositionSave();
+        };
+        positionSaveTimer = DispatcherQueue.CreateTimer();
+        positionSaveTimer.Interval = TimeSpan.FromMilliseconds(800);
+        positionSaveTimer.IsRepeating = false;
+        positionSaveTimer.Tick += (_, _) => SaveViewerPositions();
+        LoadViewerTabs();
+        LoadViewerPositions();
+        RefreshViewerTabs();
         // PageUp/PageDown flip PDF pages only while focus is inside the
         // card (e.g. on the page buttons); columns/editor keep their keys.
         PreviewCard.KeyDown += PreviewCardKeyDown;
@@ -304,7 +665,7 @@ public sealed partial class BrowserPane
             PreviewCard.Width = double.NaN;
             PreviewCard.Height = previewBottomHeight;
             PreviewCard.Margin = new Thickness(0, 4, 0, 0);
-            PreviewCard.MinHeight = previewMediaDetailsWide ? 138 : 0;
+            PreviewCard.MinHeight = previewMediaDetailsWide ? 169 : 0;
 
             PreviewMediaColumn.Width = new GridLength(2, GridUnitType.Star);
             PreviewDetailsColumn.MinWidth = 216;
@@ -471,6 +832,7 @@ public sealed partial class BrowserPane
         {
             PreviewName.Text = dirty ? $"{Path.GetFileName(path)} \u2022" : Path.GetFileName(path);
         }
+        RefreshViewerTabs();
     }
 
     private async void SavePreviewClicked(object sender, RoutedEventArgs args) =>
@@ -555,20 +917,21 @@ public sealed partial class BrowserPane
         {
             return;
         }
-        // Still the file hidden with the x and merely re-rendering: stay
-        // hidden until it is tapped again or another previewable file is
-        // selected (which clears the dismissal below).
+        // Only a changed selection browses. Re-renders with the same
+        // selection must not yank the viewer off a pinned tab, and the
+        // file hidden with the x stays hidden until tapped again or a
+        // different previewable file is selected.
+        if (LocalPaths.Comparer.Equals(lastSelectedPreviewPath, path))
+        {
+            return;
+        }
+        lastSelectedPreviewPath = path;
         if (LocalPaths.Comparer.Equals(previewDismissedPath, path))
         {
             return;
         }
         previewDismissedPath = null;
-
-        if (!LocalPaths.Comparer.Equals(previewPath, path))
-        {
-            previewPath = path;
-            LoadImagePreview(path);
-        }
+        ShowBrowsePreview(path);
     }
 
     private async void OpenPreviewDefault(object sender, DoubleTappedRoutedEventArgs args)
@@ -590,6 +953,12 @@ public sealed partial class BrowserPane
     private void PreviewContextRequested(UIElement sender, ContextRequestedEventArgs args)
     {
         if (previewPath is not { } path) return;
+        // The tab bar has its own clicks; no file menu over it.
+        if (IsWithin(args.OriginalSource, PreviewTabs) ||
+            IsWithin(args.OriginalSource, PreviewPinButton))
+        {
+            return;
+        }
         var menu = new MenuFlyout();
         menu.Items.Add(FileCommand("Open with…", "\uE8E5", "", async () => await LaunchAsync(path, ShowAppPicker)));
         menu.Items.Add(FileCommand("Open in default app", "\uE8A7", "", async () => await OpenDefaultAsync(path)));
@@ -611,7 +980,9 @@ public sealed partial class BrowserPane
         // else on the card (the black sides of the frame, the details)
         // cycles files, unless another control (the volume slider) already
         // used it.
-        if (args.Handled || IsWithin(args.OriginalSource, PreviewText))
+        if (args.Handled || IsWithin(args.OriginalSource, PreviewText) ||
+            IsWithin(args.OriginalSource, PreviewTabs) ||
+            IsWithin(args.OriginalSource, PreviewPinButton))
         {
             return;
         }
@@ -676,7 +1047,10 @@ public sealed partial class BrowserPane
     private void BrowseMediaWithWheelCore(PointerRoutedEventArgs args)
     {
         var wheel = args.GetCurrentPoint(PreviewCard).Properties;
+        // Wheel cycling is a browse-slot behavior; a pinned tab stays put
+        // (text scrolling and PDF page flips are handled before this).
         if (wheel.IsHorizontalMouseWheel || wheel.MouseWheelDelta == 0 || IsTransferring ||
+            activePinnedPath is not null ||
             previewPath is not { } path || navigation.Active is not { } active || HasRequest(active) ||
             !LocalPaths.Comparer.Equals(navigation.FocusedItem, path) || !navigation.Selected.Contains(path))
         {
@@ -791,7 +1165,7 @@ public sealed partial class BrowserPane
             previewMediaDetailsWide = true;
             if (previewDock == PreviewDock.Bottom)
             {
-                PreviewCard.MinHeight = 138;
+                PreviewCard.MinHeight = 169;
                 PreviewDetailsColumn.Width = new GridLength(302);
             }
             PreviewTime.Text = MediaDisplay.PlaybackTime(TimeSpan.Zero, TimeSpan.Zero);
@@ -1162,6 +1536,10 @@ public sealed partial class BrowserPane
 
     private async void LoadImagePreview(string? path)
     {
+        // Keep the outgoing text file's caret/scroll before replacing it.
+        CaptureTextPosition(save: true);
+        textPositionPath = null;
+        RefreshViewerTabs();
         previewWork?.Cancel();
         previewWork = null;
         if (PreviewImage.Source is BitmapImage { IsPlaying: true } previousAnimation) previousAnimation.Stop();
@@ -1393,6 +1771,8 @@ public sealed partial class BrowserPane
         PreviewState.Text = "";
         AutomationProperties.SetName(PreviewText,
             readOnly ? $"Read-only preview of {Path.GetFileName(path)}" : $"Edit {Path.GetFileName(path)}");
+        textPositionPath = path;
+        RestoreTextPosition(path);
         UpdateInlineStatus();
     }
 

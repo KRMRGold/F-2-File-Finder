@@ -266,6 +266,49 @@ public sealed partial class BrowserPane
                 inlineBuffers[moved] = buffer;
             }
         }
+        // Pinned viewer tabs and remembered text positions follow the file.
+        bool viewerMoved = false;
+        for (int i = 0; i < pinnedViewerTabs.Count; i++)
+        {
+            string moved = LocalPaths.RebaseMovedPath(pinnedViewerTabs[i], path, destination);
+            if (!LocalPaths.Comparer.Equals(moved, pinnedViewerTabs[i]))
+            {
+                pinnedViewerTabs[i] = moved;
+                viewerMoved = true;
+            }
+        }
+        string? Rebase(string? candidate) => candidate is null
+            ? null : LocalPaths.RebaseMovedPath(candidate, path, destination);
+        browsePreviewPath = Rebase(browsePreviewPath);
+        activePinnedPath = Rebase(activePinnedPath);
+        previewDismissedPath = Rebase(previewDismissedPath);
+        lastSelectedPreviewPath = Rebase(lastSelectedPreviewPath);
+        textPositionPath = Rebase(textPositionPath);
+        string? movedPreview = Rebase(previewPath);
+        if (!LocalPaths.Comparer.Equals(movedPreview, previewPath))
+        {
+            previewPath = movedPreview;
+            if (previewPath is { } shown)
+            {
+                PreviewName.Text = Path.GetFileName(shown);
+            }
+            viewerMoved = true;
+        }
+        if (viewerPositions.Any(position =>
+                !LocalPaths.Comparer.Equals(
+                    LocalPaths.RebaseMovedPath(position.Path, path, destination), position.Path)))
+        {
+            viewerPositions = viewerPositions.Select(position => position with
+            {
+                Path = LocalPaths.RebaseMovedPath(position.Path, path, destination),
+            }).ToArray();
+            SaveViewerPositions();
+        }
+        if (viewerMoved)
+        {
+            SaveViewerTabs();
+            RefreshViewerTabs();
+        }
         ItemMoved?.Invoke(path, destination);
         if (fileClipboard is { } clipboard && clipboard.Sources.Any(source => ContainsPath(path, source)))
         {

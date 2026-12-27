@@ -876,6 +876,48 @@ try
     Check(Workspaces.Matches(savedWorkspaces[0], savedWorkspaces[0].Columns, 1) &&
           !Workspaces.Matches(savedWorkspaces[0], savedWorkspaces[0].Columns, 0),
         "Workspace match needs the same columns, sorts, and active index");
+    // Viewer tabs: pinned paths round-trip in order, duplicates dropped.
+    var pinnedTabs = new[] { note, other };
+    Check(ViewerTabs.DeserializeTabs(ViewerTabs.SerializeTabs(pinnedTabs))
+              .SequenceEqual(pinnedTabs),
+        "Pinned viewer tabs round-trip through JSON in order");
+    Check(ViewerTabs.DeserializeTabs("not json").Count == 0 &&
+          ViewerTabs.DeserializeTabs(null).Count == 0 &&
+          ViewerTabs.DeserializeTabs("{\"nope\":1}").Count == 0 &&
+          ViewerTabs.DeserializeTabs("[1, \"\", null]").Count == 0,
+        "Corrupt viewer tab JSON yields no tabs instead of throwing");
+    Check(ViewerTabs.DeserializeTabs(
+              ViewerTabs.SerializeTabs([note, note.ToUpperInvariant(), other]))
+              .SequenceEqual(pinnedTabs),
+        "Duplicate pinned viewer tabs are dropped, first wins");
+    // Text positions: round-trip, corrupt entries skipped, cap enforced.
+    var positions = new[]
+    {
+        new ViewerTextPosition(note, 42, 120.5),
+        new ViewerTextPosition(other, 0, 0),
+    };
+    Check(ViewerTabs.DeserializePositions(ViewerTabs.SerializePositions(positions))
+              .SequenceEqual(positions),
+        "Viewer text positions round-trip through JSON");
+    Check(ViewerTabs.DeserializePositions("not json").Count == 0 &&
+          ViewerTabs.DeserializePositions(null).Count == 0 &&
+          ViewerTabs.DeserializePositions("[{\"Path\":\"x\"}, {\"Caret\":3}]").Count == 1,
+        "Corrupt viewer position entries are skipped instead of throwing");
+    var manyPositions = Enumerable.Range(0, ViewerTabs.MaximumPositions + 50)
+        .Select(i => new ViewerTextPosition(Path.Combine(root, $"note{i}.md"), i, i))
+        .ToArray();
+    Check(ViewerTabs.DeserializePositions(ViewerTabs.SerializePositions(manyPositions)).Count ==
+              ViewerTabs.MaximumPositions,
+        "Viewer text positions are capped when read back");
+    var upserted = ViewerTabs.UpsertPosition(positions,
+        new ViewerTextPosition(other, 7, 9));
+    Check(upserted.Count == 2 && upserted[0].Path == other && upserted[0].Caret == 7 &&
+          upserted[1].Path == note,
+        "Updating a viewer text position moves it to most-recent");
+    var cappedUpsert = ViewerTabs.UpsertPosition(manyPositions,
+        new ViewerTextPosition(note, 1, 1));
+    Check(cappedUpsert.Count == ViewerTabs.MaximumPositions && cappedUpsert[0].Path == note,
+        "Viewer text position upsert enforces the cap");
     var replacedNav = new NavigationState();
     replacedNav.OpenColumn(root);
     replacedNav.Replace([(sibling, FolderSort.Type), (leaf, FolderSort.Oldest)], activeIndex: 5);
