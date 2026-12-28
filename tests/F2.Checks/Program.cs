@@ -407,6 +407,43 @@ try
     Check(blanks.Text == "one\n\ntwo\n\nthree\n",
         "Terminal log collapses blank-line runs to one, across chunks and around the sentinel");
 
+    TerminalTabState terminalTabs = TerminalTabStore.Deserialize(TerminalTabStore.Serialize(
+        [
+            new TerminalTabEntry(TerminalShellKind.GitBash, "C:\\Projects\\SoundThing", "npm run dev"),
+            new TerminalTabEntry(TerminalShellKind.PowerShell, "C:\\Projects\\SoundThing", null),
+            new TerminalTabEntry(TerminalShellKind.GitBash, "C:\\Users\\Alex", "  git status  "),
+        ], activeIndex: 2));
+    Check(terminalTabs.Tabs.Count == 3 && terminalTabs.ActiveIndex == 2 &&
+          terminalTabs.Tabs[0].Kind == TerminalShellKind.GitBash &&
+          terminalTabs.Tabs[0].LastCommand == "npm run dev" &&
+          terminalTabs.Tabs[1].Kind == TerminalShellKind.PowerShell &&
+          terminalTabs.Tabs[1].LastCommand is null &&
+          terminalTabs.Tabs[2].LastCommand == "git status",
+        "Terminal tabs round-trip shell, folder, last command and active tab, duplicates kept");
+    Check(TerminalTabStore.Deserialize("not json").Tabs.Count == 0 &&
+          TerminalTabStore.Deserialize(null).Tabs.Count == 0 &&
+          TerminalTabStore.Deserialize("{\"nope\":1}").Tabs.Count == 0 &&
+          TerminalTabStore.Deserialize("not json").ActiveIndex == -1,
+        "Corrupt terminal tab state yields no tabs instead of throwing");
+    TerminalTabState messyTabs = TerminalTabStore.Deserialize(
+        "{\"Tabs\":[{\"Kind\":\"powershell\",\"Folder\":\"C:\\\\work\",\"LastCommand\":\"  \"}," +
+        "{\"Kind\":\"fish\",\"Folder\":\"C:\\\\other\"}," +
+        "{\"Kind\":\"git-bash\"}," +
+        "42]," +
+        "\"ActiveIndex\":9}");
+    Check(messyTabs.Tabs.Count == 2 && messyTabs.ActiveIndex == 1 &&
+          messyTabs.Tabs[0].LastCommand is null &&
+          messyTabs.Tabs[1].Kind == TerminalShellKind.GitBash,
+        "Terminal tab state skips folderless entries, defaults unknown shells and clamps the active tab");
+    IReadOnlyList<TerminalTabEntry> cappedTabs = TerminalTabStore.Deserialize(TerminalTabStore.Serialize(
+        Enumerable.Range(0, TerminalTabStore.MaximumTabs + 5)
+            .Select(i => new TerminalTabEntry(
+                TerminalShellKind.GitBash, $"C:\\work{i}", new string('x', 5000)))
+            .ToList(), activeIndex: 0)).Tabs;
+    Check(cappedTabs.Count == TerminalTabStore.MaximumTabs &&
+          cappedTabs[0].LastCommand!.Length == TerminalTabStore.MaximumCommandLength,
+        "Terminal tab state caps remembered tabs and command length");
+
     string markdown = Path.Combine(root, "README.md");
     var clip = MarkdownMedia.Resolve(markdown, "media/short%20clip.MP4#intro");
     Check(clip is { Kind: MediaKind.Video, Remote: null } &&

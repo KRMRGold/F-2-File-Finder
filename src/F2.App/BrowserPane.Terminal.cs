@@ -25,6 +25,8 @@ public sealed partial class BrowserPane
 {
     private static readonly string TerminalShellSetting = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "F-2", "terminal-shell.txt");
+    private static readonly string TerminalTabsSetting = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "F-2", "terminal-tabs.json");
 
     private readonly List<TerminalSession> terminalSessions = [];
     private TerminalSession? activeTerminal;
@@ -77,6 +79,8 @@ public sealed partial class BrowserPane
         {
             preferredTerminalShell = TerminalShellKind.PowerShell;
         }
+
+        LoadTerminalTabs();
 
         terminalTimer = DispatcherQueue.CreateTimer();
         terminalTimer.Interval = TimeSpan.FromMilliseconds(120);
@@ -139,6 +143,10 @@ public sealed partial class BrowserPane
         if (terminalSessions.Count == 0)
         {
             CreateTerminalSession();
+        }
+        else
+        {
+            EnsureActiveTerminalStarted();
         }
         dockedTerminalHeight = TerminalPanel.Height;
         BrowserLayout.Children.Remove(TerminalPanel);
@@ -236,6 +244,7 @@ public sealed partial class BrowserPane
         }
         else
         {
+            EnsureActiveTerminalStarted();
             FlushTerminalLog(force: true);
         }
         DispatcherQueue.TryEnqueue(() =>
@@ -292,6 +301,7 @@ public sealed partial class BrowserPane
         RebuildTerminalTabs();
         StartShell(session, session.Folder);
         ShowActiveTerminalSession();
+        SaveTerminalTabs();
     }
 
     private void ActivateTerminalSession(TerminalSession session)
@@ -301,8 +311,20 @@ public sealed partial class BrowserPane
             previous.InputDraft = TerminalInput.Text;
         }
         activeTerminal = session;
+        EnsureActiveTerminalStarted();
         ShowActiveTerminalSession();
+        SaveTerminalTabs();
         TerminalInput.Focus(FocusState.Programmatic);
+    }
+
+    /// <summary>Restored tabs exist without a shell until first shown, so
+    /// launching F-2 never spawns shells (or re-runs commands) unasked.</summary>
+    private void EnsureActiveTerminalStarted()
+    {
+        if (activeTerminal is { Started: false } session)
+        {
+            StartShell(session, session.Folder);
+        }
     }
 
     private void ShowActiveTerminalSession()
@@ -401,6 +423,7 @@ public sealed partial class BrowserPane
         }
         RebuildTerminalTabs();
         ShowActiveTerminalSession();
+        SaveTerminalTabs();
         if (terminalSessions.Count == 0)
         {
             terminalTimer?.Stop();
@@ -409,6 +432,7 @@ public sealed partial class BrowserPane
 
     private void StartShell(TerminalSession session, string folder)
     {
+        session.Started = true;
         KillShellTree(session, announce: false);
         session.Folder = Directory.Exists(folder) ? folder : ActiveFolderOrProfile();
         session.Ready = false;
@@ -430,6 +454,7 @@ public sealed partial class BrowserPane
             AppendTerminalSystem(session, $"{TerminalShells.Label(session.Kind)} not found on this machine.");
             session.ShellAlive = false;
             UpdateTerminalControls();
+            SaveTerminalTabs();
             return;
         }
 
@@ -489,6 +514,7 @@ public sealed partial class BrowserPane
         terminalTimer?.Start();
         RebuildTerminalTabs();
         UpdateTerminalControls();
+        SaveTerminalTabs();
     }
 
     // The sentinel is marker + cwd + marker, matching TerminalLog's parsing
@@ -553,9 +579,10 @@ public sealed partial class BrowserPane
     private void TerminalPromptSeen(TerminalSession session, Process process, string cwd)
     {
         if (stopped || session.Closed || session.Process != process) return;
-        if (Directory.Exists(cwd))
+        if (Directory.Exists(cwd) && session.Folder != cwd)
         {
             session.Folder = cwd;
+            SaveTerminalTabs();
         }
         if (!session.Ready)
         {
@@ -654,6 +681,10 @@ public sealed partial class BrowserPane
         }
         FlushTerminalLog();
         UpdateTerminalControls();
+        if (trackLast)
+        {
+            SaveTerminalTabs();
+        }
     }
 
     private void TerminalInputKeyDown(object sender, KeyRoutedEventArgs args)
@@ -773,6 +804,58 @@ public sealed partial class BrowserPane
             StartShell(session, session.Folder);
         }
         TerminalInput.Focus(FocusState.Programmatic);
+    }
+
+    /// <summary>Restores the remembered tabs (shell, folder, last command,
+    /// active tab) without starting any shell; each starts lazily when the
+    /// terminal is first opened or the tab is first selected. Last commands
+    /// are remembered for Restart only and never re-run automatically.</summary>
+    private void LoadTerminalTabs()
+    {
+        try
+        {
+            TerminalTabState state = TerminalTabStore.Deserialize(
+                File.ReadAllText(TerminalTabsSetting));
+            foreach (TerminalTabEntry entry in state.Tabs)
+            {
+                var session = new TerminalSession(++terminalCounter, entry.Kind, entry.Folder)
+                {
+                    LastCommand = entry.LastCommand,
+                };
+                if (entry.LastCommand is { } command)
+                {
+                    session.History.Add(command);
+                    session.HistoryIndex = session.History.Count;
+                }
+                terminalSessions.Add(session);
+            }
+            activeTerminal = state.ActiveIndex >= 0 && state.ActiveIndex < terminalSessions.Count
+                ? terminalSessions[state.ActiveIndex]
+                : terminalSessions.FirstOrDefault();
+            RebuildTerminalTabs();
+            ShowActiveTerminalSession();
+        }
+        catch (Exception error) when (IsFileError(error))
+        {
+            // Missing or unreadable setting: no remembered tabs.
+        }
+    }
+
+    private void SaveTerminalTabs()
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(TerminalTabsSetting)!);
+            var entries = terminalSessions
+                .Select(session => new TerminalTabEntry(session.Kind, session.Folder, session.LastCommand))
+                .ToList();
+            int active = activeTerminal is null ? -1 : terminalSessions.IndexOf(activeTerminal);
+            File.WriteAllText(TerminalTabsSetting, TerminalTabStore.Serialize(entries, active));
+        }
+        catch (Exception error) when (IsFileError(error))
+        {
+            ShowTerminalNotice("Could not remember the terminal tabs. They apply to this session only.");
+        }
     }
 
     private void RememberPreferredShell(TerminalShellKind kind)
@@ -947,6 +1030,7 @@ public sealed partial class BrowserPane
         TerminalInput.PlaceholderText = active switch
         {
             null => "Type a command and press Enter",
+            { Started: false } => "Restored tab — type a command or press Restart",
             { ShellAlive: false } => "Shell stopped — type a command or press Restart",
             { Ready: false } => "Starting shell…",
             _ => "Type a command and press Enter",
@@ -955,6 +1039,7 @@ public sealed partial class BrowserPane
         {
             string state = active.Running || active.HasChildren
                 ? active.StopRequestedAt is not null ? " · stopping…" : " · running"
+                : !active.Started ? " · restored"
                 : active.ShellAlive ? "" : " · stopped";
             TerminalStatus.Text = $"{TerminalShells.Label(active.Kind)} · {active.Folder}{state}";
             ToolTipService.SetToolTip(TerminalStatus, TerminalStatus.Text);
@@ -990,6 +1075,7 @@ public sealed partial class BrowserPane
 
     internal void StopTerminalSessions()
     {
+        SaveTerminalTabs();
         terminalTimer?.Stop();
         foreach (TerminalSession session in terminalSessions)
         {
@@ -1120,6 +1206,7 @@ public sealed partial class BrowserPane
         public TerminalShellKind Kind { get; set; }
         public string Folder { get; set; }
         public Process? Process { get; set; }
+        public bool Started { get; set; }
         public bool ShellAlive { get; set; }
         public bool Ready { get; set; }
         public bool Running { get; set; }
