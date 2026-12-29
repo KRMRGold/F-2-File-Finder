@@ -22,6 +22,10 @@ public sealed partial class BrowserPane
         }
         menu.Items.Add(FileCommand("Compress to ZIP", "\uE8F1", "",
             async () => await CreateOutputAsync("Compress", () => FileOutputs.Compress(paths))));
+        if (selection is [{ IsFolder: true, IsLink: false } folder])
+        {
+            AddPinCommand(menu, folder.Path, LoadPins());
+        }
     }
 
     private void AddProperties(MenuFlyout menu, string path)

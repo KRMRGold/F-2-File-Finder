@@ -216,6 +216,29 @@ public sealed partial class MainWindow : Window
                 await CloseEditorTabAsync(tab);
             }
         }), handledEventsToo: true);
+        var tabMenu = new MenuFlyout();
+        var closeItem = new MenuFlyoutItem { Text = "Close" };
+        closeItem.Click += async (_, _) => await CloseEditorTabAsync(tab);
+        tabMenu.Items.Add(closeItem);
+        var closeOthersItem = new MenuFlyoutItem { Text = "Close others" };
+        closeOthersItem.Click += async (_, _) =>
+        {
+            foreach (object item in Tabs.TabItems.ToArray())
+            {
+                if (item is TabViewItem other && other != tab)
+                {
+                    await CloseEditorTabAsync(other);
+                }
+            }
+            if (views.ContainsKey(tab))
+            {
+                Tabs.SelectedItem = tab;
+            }
+        };
+        tabMenu.Items.Add(closeOthersItem);
+        tabMenu.Opening += (_, _) =>
+            closeOthersItem.IsEnabled = Tabs.TabItems.Count > 1;
+        headerHost.ContextFlyout = tabMenu;
         var view = new BufferView(document, tab, editor, header);
         views.Add(tab, view);
         UpdateTab(view);

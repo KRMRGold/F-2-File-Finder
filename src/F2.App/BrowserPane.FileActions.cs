@@ -60,20 +60,25 @@ public sealed partial class BrowserPane
 
             BrowserEntry[] selection = SelectedEntries(column);
             bool canChange = selection.Length > 0 && selection.All(item => !item.IsLink);
+            // Explorer order: open, clipboard, outputs, rename,
+            // delete (separated, destructive), properties last.
             menu.Items.Add(FileCommand("Open", "\uE8E5", "Enter", async () => await ActivateAsync(row.Entry, column.Navigation)));
             AddOpenCommands(menu, row.Entry);
-            AddOutputCommands(menu, selection, canChange);
             menu.Items.Add(new MenuFlyoutSeparator());
             menu.Items.Add(FileCommand("Cut", "\uE8C6", "Ctrl+X", () => StageSelection(FileTransferKind.Move), canChange));
             menu.Items.Add(FileCommand("Copy", "\uE8C8", "Ctrl+C", () => StageSelection(FileTransferKind.Copy), canChange));
+            menu.Items.Add(FileCommand(selection.Length > 1 ? "Copy paths" : "Copy path", "\uE71B", "",
+                () => CopyPaths(selection)));
             if (row.Entry is { IsFolder: true, IsLink: false })
             {
                 menu.Items.Add(FileCommand("Paste into folder", "\uE77F", "",
                     async () => await PasteAsync(row.Entry.Path), WindowsFileClipboard.HasFiles));
             }
+            AddOutputCommands(menu, selection, canChange);
             menu.Items.Add(new MenuFlyoutSeparator());
             menu.Items.Add(FileCommand("Rename", "\uE8AC", "F2", async () => await RenameAsync(row.Entry),
                 canChange && selection.Length == 1));
+            menu.Items.Add(new MenuFlyoutSeparator());
             menu.Items.Add(FileCommand("Delete", "\uE74D", "Delete", async () => await DeleteAsync(selection), canChange));
             if (!row.Entry.IsLink) AddProperties(menu, row.Entry.Path);
         }
@@ -111,6 +116,20 @@ public sealed partial class BrowserPane
         {
             menu.ShowAt(column.Heading);
         }
+    }
+
+    private void CopyPaths(BrowserEntry[] selection)
+    {
+        if (selection.Length == 0) return;
+        var package = new Windows.ApplicationModel.DataTransfer.DataPackage();
+        package.SetText(string.Join(Environment.NewLine,
+            selection.Select(entry => entry.Path)));
+        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(package);
+        // The text replaces any staged cut/copy on the clipboard.
+        fileClipboard = null;
+        notice = selection.Length == 1
+            ? "Copied path." : $"Copied {selection.Length} paths.";
+        Render();
     }
 
     private static MenuFlyoutItem FileCommand(string label, string glyph, string shortcut, Action execute, bool enabled = true)

@@ -456,6 +456,78 @@ public sealed partial class BrowserPane
         RefreshViewerTabs();
     }
 
+    private MenuFlyout ViewerTabMenu(int index)
+    {
+        var menu = new MenuFlyout();
+        var close = new MenuFlyoutItem { Text = "Close" };
+        close.Click += (_, _) => CloseViewerTab(index);
+        menu.Items.Add(close);
+        var closeOthers = new MenuFlyoutItem
+        {
+            Text = "Close others", IsEnabled = viewerTabs.Count > 1,
+        };
+        closeOthers.Click += (_, _) => CloseOtherViewerTabs(index);
+        menu.Items.Add(closeOthers);
+        menu.Items.Add(new MenuFlyoutSeparator());
+        var pop = new MenuFlyoutItem
+        {
+            Text = PreviewPoppedOut ? "Dock" : "Pop out",
+        };
+        pop.Click += (_, _) =>
+        {
+            ActivateViewerTab(index);
+            TogglePreviewPopOut(pop, new RoutedEventArgs());
+        };
+        menu.Items.Add(pop);
+        return menu;
+    }
+
+    private void CloseOtherViewerTabs(int keep)
+    {
+        if (keep < 0 || keep >= viewerTabs.Count || viewerTabs.Count <= 1)
+        {
+            return;
+        }
+        bool wasActive = keep == activeViewerTabIndex;
+        EnsureViewerMediaSessions();
+        var removedDirty = new List<string>();
+        for (int i = 0; i < viewerTabs.Count; i++)
+        {
+            if (i == keep) continue;
+            DisposeMediaSession(viewerMediaSessions[i]);
+            if (viewerTabs[i] is { } path && HasDirtyInlineBuffer(path) &&
+                !LocalPaths.Comparer.Equals(path, viewerTabs[keep]))
+            {
+                removedDirty.Add(path);
+            }
+        }
+        string? keptPath = viewerTabs[keep];
+        var keptSession = viewerMediaSessions[keep];
+        viewerTabs.Clear();
+        viewerTabs.Add(keptPath);
+        viewerMediaSessions.Clear();
+        viewerMediaSessions.Add(keptSession);
+        activeViewerTabIndex = 0;
+        if (removedDirty.Count > 0)
+        {
+            ShowNotice(removedDirty.Count == 1
+                ? $"Unsaved changes to {Path.GetFileName(removedDirty[0])} are kept. Select the file again to save them."
+                : $"Unsaved changes to {removedDirty.Count} files are kept. Select a file again to save them.");
+        }
+        if (wasActive)
+        {
+            // Kept tab was already showing; its session and caret
+            // carry on untouched.
+            previewLoadedTabIndex = 0;
+            SaveViewerTabs();
+            RefreshViewerTabs();
+        }
+        else
+        {
+            ActivateViewerTab(0);
+        }
+    }
+
     private void CloseViewerTab(int index)
     {
         if (index < 0 || index >= viewerTabs.Count)
@@ -539,6 +611,7 @@ public sealed partial class BrowserPane
                 }
                 ActivateViewerTab(index);
             };
+            tab.ContextFlyout = ViewerTabMenu(index);
             tab.AddHandler(PointerPressedEvent, new PointerEventHandler((_, args) =>
             {
                 if (args.GetCurrentPoint(tab).Properties.IsMiddleButtonPressed)
@@ -2119,6 +2192,7 @@ public sealed partial class BrowserPane
             menu.Items.Add(ViewerMenuToggle("Loop", PreviewLoop, TogglePreviewLoop));
             menu.Items.Add(ViewerMenuToggle("Autoplay", PreviewAutoplay, TogglePreviewAutoplay));
             menu.Items.Add(ViewerMenuToggle("Play next", PreviewPlayNext, TogglePreviewPlayNext));
+            menu.Items.Add(new MenuFlyoutSeparator());
             menu.Items.Add(ViewerMenuToggle("Mute", PreviewMute, TogglePreviewMute));
             var speed = new MenuFlyoutSubItem { Text = "Speed" };
             foreach ((double rate, int index) in PreviewSpeeds

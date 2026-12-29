@@ -364,6 +364,7 @@ public sealed partial class BrowserPane
                 FontSize = 12, Tag = session,
             };
             AutomationProperties.SetName(tab, $"Terminal session {session.Number}");
+            tab.ContextFlyout = TerminalTabMenu(session);
             tab.Click += (_, _) => ActivateTerminalSession(session);
             tab.AddHandler(PointerPressedEvent, new PointerEventHandler(async (_, args) =>
             {
@@ -388,6 +389,43 @@ public sealed partial class BrowserPane
             TerminalTabs.Children.Add(close);
         }
         UpdateTerminalControls();
+    }
+
+    private MenuFlyout TerminalTabMenu(TerminalSession session)
+    {
+        var menu = new MenuFlyout();
+        var close = new MenuFlyoutItem { Text = "Close" };
+        close.Click += async (_, _) => await CloseTerminalSessionAsync(session);
+        menu.Items.Add(close);
+        var closeOthers = new MenuFlyoutItem
+        {
+            Text = "Close others", IsEnabled = terminalSessions.Count > 1,
+        };
+        closeOthers.Click += async (_, _) =>
+        {
+            foreach (TerminalSession other in terminalSessions
+                         .Where(item => item != session).ToArray())
+            {
+                await CloseTerminalSessionAsync(other);
+            }
+            if (terminalSessions.Contains(session))
+            {
+                ActivateTerminalSession(session);
+            }
+        };
+        menu.Items.Add(closeOthers);
+        menu.Items.Add(new MenuFlyoutSeparator());
+        var restart = new MenuFlyoutItem
+        {
+            Text = "Restart", IsEnabled = session.LastCommand is not null,
+        };
+        restart.Click += (_, _) =>
+        {
+            ActivateTerminalSession(session);
+            RestartTerminalSession(session);
+        };
+        menu.Items.Add(restart);
+        return menu;
     }
 
     private async Task CloseTerminalSessionAsync(TerminalSession session)
@@ -788,7 +826,12 @@ public sealed partial class BrowserPane
 
     private void RestartTerminalCommand(object sender, RoutedEventArgs args)
     {
-        if (activeTerminal is not { LastCommand: { } command } session) return;
+        if (activeTerminal is { } session) RestartTerminalSession(session);
+    }
+
+    private void RestartTerminalSession(TerminalSession session)
+    {
+        if (session.LastCommand is not { } command) return;
         if (session.Running || session.HasChildren)
         {
             session.PendingRestart = true;

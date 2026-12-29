@@ -16,7 +16,9 @@ public sealed partial class BrowserPane
         }
         if (entry.IsFolder)
         {
-            AddFolderOpenCommands(menu, entry.Path);
+            // Pin is not an open action; the file menu puts it with
+            // the outputs below the clipboard block.
+            AddFolderOpenCommands(menu, entry.Path, includePin: false);
             return;
         }
 
@@ -29,9 +31,9 @@ public sealed partial class BrowserPane
         AddGitBashCommand(menu, Path.GetDirectoryName(entry.Path)!, "Open containing folder in Git Bash");
     }
 
-    private void AddFolderOpenCommands(MenuFlyout menu, string folder)
+    private void AddFolderOpenCommands(MenuFlyout menu, string folder, bool includePin = true)
     {
-        AddPinCommand(menu, folder, LoadPins());
+        if (includePin) AddPinCommand(menu, folder, LoadPins());
         menu.Items.Add(FileCommand("Open in File Explorer", "\uE8DA", "",
             async () => await LaunchAsync(folder, OpenInShell)));
         menu.Items.Add(FileCommand("Open in Terminal", "\uE756", "",
