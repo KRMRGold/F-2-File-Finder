@@ -1401,8 +1401,6 @@ public sealed partial class BrowserPane
         PreviewSave.Visibility = inlineDocument is not null ? Visibility.Visible : Visibility.Collapsed;
         PreviewSave.IsEnabled = dirty && !inlineSaving;
         PreviewStatus.Text = inlineNote ?? (dirty ? "Unsaved changes" : "");
-        ToolTipService.SetToolTip(PreviewStatus,
-            PreviewStatus.Text.Length > 0 ? PreviewStatus.Text : null);
         // Dirty dot lives on the tab title now (RefreshViewerTabs).
         RefreshViewerTabs();
     }
@@ -1532,11 +1530,15 @@ public sealed partial class BrowserPane
     {
         if (previewPath is not { } path) return;
         // The tab bar has its own clicks; no file menu over it.
-        if (IsWithin(args.OriginalSource, PreviewTabBar))
+        if (IsWithin(args.OriginalSource, PreviewTabBar) ||
+            IsWithin(args.OriginalSource, PreviewText))
         {
+            // Tab bar has its own clicks; the text page keeps its
+            // own right-click (spellcheck, paste).
             return;
         }
         var menu = new MenuFlyout();
+        AddViewerMenuItems(menu);
         menu.Items.Add(FileCommand("Open with…", "\uE8E5", "", async () => await LaunchAsync(path, ShowAppPicker)));
         menu.Items.Add(FileCommand("Open in default app", "\uE8A7", "", async () => await OpenDefaultAsync(path)));
         if (args.TryGetPosition(PreviewCard, out var point))
@@ -2091,6 +2093,80 @@ public sealed partial class BrowserPane
         }
         previewPlaybackTimer.Stop();
         UpdateViewerToggle();
+    }
+
+
+    // Right-click on the viewer (media/image/PDF, not the text page):
+    // the controls that used to explain themselves in hover popups,
+    // as a short menu. Hovering the viewer pops nothing up now.
+    private void AddViewerMenuItems(MenuFlyout menu)
+    {
+        // Text page keeps its own right-click (spellcheck, paste...).
+        if (PreviewTextFrame.Visibility == Visibility.Visible)
+        {
+            return;
+        }
+        bool media = PreviewPlaybackControls.Visibility == Visibility.Visible;
+        bool pdf = PreviewPdfControls.Visibility == Visibility.Visible;
+        if (media)
+        {
+            menu.Items.Add(ViewerMenuItem(
+                previewPlayer?.PlaybackSession.PlaybackState == MediaPlaybackState.Playing
+                    ? "Pause" : "Play", TogglePreviewPlayback));
+            menu.Items.Add(ViewerMenuItem("-10s", SkipPreviewBack));
+            menu.Items.Add(ViewerMenuItem("+10s", SkipPreviewForward));
+            menu.Items.Add(new MenuFlyoutSeparator());
+            menu.Items.Add(ViewerMenuToggle("Loop", PreviewLoop, TogglePreviewLoop));
+            menu.Items.Add(ViewerMenuToggle("Autoplay", PreviewAutoplay, TogglePreviewAutoplay));
+            menu.Items.Add(ViewerMenuToggle("Play next", PreviewPlayNext, TogglePreviewPlayNext));
+            menu.Items.Add(ViewerMenuToggle("Mute", PreviewMute, TogglePreviewMute));
+            var speed = new MenuFlyoutSubItem { Text = "Speed" };
+            foreach ((double rate, int index) in PreviewSpeeds
+                .Select((rate, index) => (rate, index)).OrderBy(pair => pair.rate))
+            {
+                var item = new RadioMenuFlyoutItem
+                {
+                    Text = FormattableString.Invariant($"{rate:0.##}×"),
+                    Tag = index.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    GroupName = "ViewerSpeedMenu",
+                    IsChecked = index == previewSpeedIndex,
+                };
+                item.Click += SetPreviewSpeed;
+                speed.Items.Add(item);
+            }
+            menu.Items.Add(speed);
+            menu.Items.Add(new MenuFlyoutSeparator());
+        }
+        else if (pdf)
+        {
+            menu.Items.Add(ViewerMenuItem("Previous page", PreviousPdfPage));
+            menu.Items.Add(ViewerMenuItem("Next page", NextPdfPage));
+            menu.Items.Add(new MenuFlyoutSeparator());
+        }
+    }
+
+    private static MenuFlyoutItem ViewerMenuItem(
+        string text, RoutedEventHandler click)
+    {
+        var item = new MenuFlyoutItem { Text = text };
+        item.Click += click;
+        return item;
+    }
+
+    private static ToggleMenuFlyoutItem ViewerMenuToggle(
+        string text, ToggleButton toggle, RoutedEventHandler click)
+    {
+        var item = new ToggleMenuFlyoutItem
+        {
+            Text = text,
+            IsChecked = toggle.IsChecked == true,
+        };
+        item.Click += (sender, args) =>
+        {
+            toggle.IsChecked = item.IsChecked;
+            click(toggle, args);
+        };
+        return item;
     }
 
     private void TogglePreviewAutoplay(object sender, RoutedEventArgs args)
@@ -3111,7 +3187,6 @@ public sealed partial class BrowserPane
         {
             PreviewState.Text = "Preview unavailable";
             PreviewStatus.Text = inlineNote ?? "";
-            ToolTipService.SetToolTip(PreviewStatus, inlineNote);
         }
     }
 
