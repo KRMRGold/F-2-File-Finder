@@ -185,18 +185,56 @@ public sealed partial class BrowserPane
     private int previewLoadedTabIndex = -1;
     private int previewWheelDelta;
 
-    // Viewer tabs are slots, like terminal sessions: clicking/selecting
-    // a previewable file loads it into the active tab (retitling it),
-    // never opening or activating another tab, so two tabs may hold the
-    // same file. The + button adds a new empty tab (null) to fill next.
-    // Wheel cycling and play next/previous also retitle the active tab.
+    // Viewer tabs are normal tabs (0.52; slot tabs evicted the file a
+    // tab was showing on every click, which lost sticky notes).
+    // Clicking a previewable file opens it in a new tab beside the
+    // active one, or jumps to the tab already holding it. The +
+    // button adds a new empty tab (null); clicking a file while that
+    // empty tab is active fills it instead, even if another tab holds
+    // the file, so duplicates are still possible on purpose. Browsing
+    // stays in-tab: wheel cycling, arrow-key selection changes and
+    // Play next retitle the active tab instead of opening tabs.
     // Selection-driven updates only act when the selected previewable
     // file actually changes, so renders never yank the viewer off the
     // active tab back to the selection.
     private readonly List<string?> viewerTabs = [];
+    // Parallel to viewerTabs: each tab's back/forward history of the
+    // files it has shown (Alt+Left/Right). Session-only.
+    private readonly List<ViewerTabHistory> viewerTabHistories = [];
     private int activeViewerTabIndex = -1;
     private string? lastSelectedPreviewPath;
     private string viewerTabsSignature = "";
+    // A left press on a previewable row, waiting to see whether it
+    // becomes a tap (explicit pick: new tab / jump) or a drag (not a
+    // pick). Selection changes on press, before the tap, so the
+    // selection-driven update defers to the tap for this path instead
+    // of loading it into the active tab first.
+    private string? explicitPickPath;
+    private DateTimeOffset explicitPickAt;
+
+    private void EnsureViewerTabHistories()
+    {
+        while (viewerTabHistories.Count < viewerTabs.Count)
+        {
+            string? path = viewerTabs[viewerTabHistories.Count];
+            viewerTabHistories.Add(path is null
+                ? new ViewerTabHistory() : new ViewerTabHistory(path));
+        }
+    }
+
+    /// <summary>The press did not become a tap (dragged, canceled):
+    /// forget the pick and record the selection as seen, so a later
+    /// render does not load the dragged file into the active tab.</summary>
+    private void ClearExplicitPick(string[]? draggedSources)
+    {
+        if (explicitPickPath is { } pick &&
+            (draggedSources is null ||
+             draggedSources.Any(source => LocalPaths.Comparer.Equals(source, pick))))
+        {
+            lastSelectedPreviewPath = pick;
+            explicitPickPath = null;
+        }
+    }
 
     // Drag-to-reorder state for the tab strip. The model is only
     // reordered on release; during the drag the tab+close pair follows
@@ -328,12 +366,14 @@ public sealed partial class BrowserPane
     /// is an explicit request to see it).</summary>
     internal void FocusInlinePage(string path)
     {
-        // Double-click/Enter loads the file into the active tab
-        // (reopening the viewer after the x too), then puts the caret in.
+        // Double-click/Enter is an explicit pick: new tab or jump to
+        // the tab holding it (reopening the viewer after the x too),
+        // then put the caret in.
+        explicitPickPath = null;
         viewerHidden = false;
         previewDismissedPath = null;
         lastSelectedPreviewPath = path;
-        ChangeActiveViewerTab(path);
+        OpenViewerTabForPick(path);
         // Explicit double-click/Enter: bring the pop-out forward so the
         // caret lands where Alex is looking. Plain clicks never do this.
         previewWindow?.Activate();
@@ -353,10 +393,99 @@ public sealed partial class BrowserPane
     internal void ShowPreviewForTap(string path)
     {
         previewRightClickSuppressed = false;
+        explicitPickPath = null;
         viewerHidden = false;
         previewDismissedPath = null;
         lastSelectedPreviewPath = path;
-        ChangeActiveViewerTab(path);
+        OpenViewerTabForPick(path);
+    }
+
+    /// <summary>An explicit pick (click, double-click, Enter): fill the
+    /// active tab when it is an empty + tab, jump to the tab already
+    /// holding the file, otherwise open a new tab beside the active
+    /// one. Browsing (wheel, arrows, Play next) never lands here; it
+    /// changes the file inside the active tab.</summary>
+    private void OpenViewerTabForPick(string path)
+    {
+        EnsureViewerMediaSessions();
+        EnsureViewerTabHistories();
+        bool activeEmpty = activeViewerTabIndex >= 0 &&
+            activeViewerTabIndex < viewerTabs.Count &&
+            viewerTabs[activeViewerTabIndex] is null;
+        if (activeEmpty || viewerTabs.Count == 0)
+        {
+            ChangeActiveViewerTab(path);
+            return;
+        }
+        if (activeViewerTabIndex >= 0 && activeViewerTabIndex < viewerTabs.Count &&
+            LocalPaths.Comparer.Equals(viewerTabs[activeViewerTabIndex], path))
+        {
+            // Already showing it (possibly in a duplicate tab): stay.
+            ActivateViewerTab(activeViewerTabIndex);
+            return;
+        }
+        int existing = ViewerTabs.FindTabIndex(viewerTabs, path);
+        if (existing >= 0)
+        {
+            ActivateViewerTab(existing);
+            return;
+        }
+        int insert = activeViewerTabIndex >= 0 &&
+            activeViewerTabIndex < viewerTabs.Count
+            ? activeViewerTabIndex + 1 : viewerTabs.Count;
+        viewerTabs.Insert(insert, path);
+        viewerMediaSessions.Insert(insert, null);
+        viewerTabHistories.Insert(insert, new ViewerTabHistory(path));
+        activeViewerTabIndex = insert;
+        // A new tab loading a file resets loop/speed, like replacing
+        // a tab's file; only restored tabs inherit the Loop default.
+        resetNextMediaSession = true;
+        previewDismissedPath = null;
+        lastSelectedPreviewPath = path;
+        previewPath = path;
+        LoadImagePreview(path);
+        SaveViewerTabs();
+        RefreshViewerTabs();
+    }
+
+    /// <summary>Alt+Left/Right: walk the active tab's own history of
+    /// files it has shown (wheel/arrow/Play-next replacements).
+    /// Returns false when there is nowhere to go, so the key can fall
+    /// through. File undo (Ctrl+Z) is separate and untouched.</summary>
+    private bool NavigateViewerHistory(int delta)
+    {
+        if (activeViewerTabIndex < 0 || activeViewerTabIndex >= viewerTabs.Count ||
+            viewerTabs[activeViewerTabIndex] is null)
+        {
+            return false;
+        }
+        EnsureViewerTabHistories();
+        if (viewerTabHistories[activeViewerTabIndex].Move(delta) is not { } target)
+        {
+            return false;
+        }
+        viewerHidden = false;
+        previewDismissedPath = null;
+        // Record before syncing selection, so the render that
+        // selection triggers sees no fresh pick.
+        lastSelectedPreviewPath = target;
+        foreach (FolderColumn column in panes.Values)
+        {
+            BrowserRow? row = column.Rows.FirstOrDefault(candidate =>
+                LocalPaths.Comparer.Equals(candidate.Entry.Path, target) &&
+                IsPreviewable(candidate.Entry));
+            if (row is not null)
+            {
+                SetActive(column.Navigation);
+                SelectOnly(column, row);
+                navigation.Focus(target);
+                column.List.ScrollIntoView(row);
+                break;
+            }
+        }
+        ChangeActiveViewerTab(target, recordHistory: false);
+        ScheduleRender();
+        return true;
     }
 
     /// <summary>The + button, like the terminal's: a new empty tab,
@@ -372,6 +501,7 @@ public sealed partial class BrowserPane
         }
         viewerTabs.Add(null);
         viewerMediaSessions.Add(null);
+        viewerTabHistories.Add(new ViewerTabHistory());
         ActivateViewerTab(viewerTabs.Count - 1);
     }
 
@@ -402,16 +532,20 @@ public sealed partial class BrowserPane
         RefreshViewerTabs();
     }
 
-    /// <summary>Load a file into the active tab slot, retitling it:
-    /// clicking/selecting a file, wheel cycling and play next/previous
-    /// all land here. No other tab is opened or activated, even if it
-    /// already holds this file. With no tab yet, one is created.</summary>
-    private void ChangeActiveViewerTab(string path)
+    /// <summary>Load a file into the active tab, retitling it: browsing
+    /// (arrow-key selection, wheel cycling, Play next) and filling an
+    /// empty + tab land here. Explicit picks go through
+    /// OpenViewerTabForPick instead. With no tab yet, one is created.
+    /// Every in-tab change pushes the tab's back/forward history,
+    /// except history navigation itself.</summary>
+    private void ChangeActiveViewerTab(string path, bool recordHistory = true)
     {
+        EnsureViewerTabHistories();
         if (activeViewerTabIndex < 0 || activeViewerTabIndex >= viewerTabs.Count)
         {
             viewerTabs.Add(path);
             viewerMediaSessions.Add(null);
+            viewerTabHistories.Add(new ViewerTabHistory(path));
             activeViewerTabIndex = viewerTabs.Count - 1;
             resetNextMediaSession = false;
         }
@@ -429,6 +563,10 @@ public sealed partial class BrowserPane
                 resetNextMediaSession = true;
             }
             viewerTabs[activeViewerTabIndex] = path;
+            if (recordHistory)
+            {
+                viewerTabHistories[activeViewerTabIndex].Push(path);
+            }
             if (previous is not null &&
                 !LocalPaths.Comparer.Equals(previous, path) &&
                 HasDirtyInlineBuffer(previous) &&
@@ -503,10 +641,14 @@ public sealed partial class BrowserPane
         }
         string? keptPath = viewerTabs[keep];
         var keptSession = viewerMediaSessions[keep];
+        EnsureViewerTabHistories();
+        var keptHistory = viewerTabHistories[keep];
         viewerTabs.Clear();
         viewerTabs.Add(keptPath);
         viewerMediaSessions.Clear();
         viewerMediaSessions.Add(keptSession);
+        viewerTabHistories.Clear();
+        viewerTabHistories.Add(keptHistory);
         activeViewerTabIndex = 0;
         if (removedDirty.Count > 0)
         {
@@ -538,8 +680,10 @@ public sealed partial class BrowserPane
         bool wasActive = index == activeViewerTabIndex;
         // Closing a tab stops its media; other tabs keep playing.
         EnsureViewerMediaSessions();
+        EnsureViewerTabHistories();
         DisposeMediaSession(viewerMediaSessions[index]);
         viewerMediaSessions.RemoveAt(index);
+        viewerTabHistories.RemoveAt(index);
         viewerTabs.RemoveAt(index);
         if (path is not null && HasDirtyInlineBuffer(path) &&
             !viewerTabs.Any(tab => LocalPaths.Comparer.Equals(tab, path)))
@@ -895,6 +1039,10 @@ public sealed partial class BrowserPane
             ViewerMediaSession? movedSession = viewerMediaSessions[from];
             viewerMediaSessions.RemoveAt(from);
             viewerMediaSessions.Insert(insert, movedSession);
+            EnsureViewerTabHistories();
+            ViewerTabHistory movedHistory = viewerTabHistories[from];
+            viewerTabHistories.RemoveAt(from);
+            viewerTabHistories.Insert(insert, movedHistory);
             if (activeViewerTabIndex == from)
             {
                 activeViewerTabIndex = insert;
@@ -978,6 +1126,7 @@ public sealed partial class BrowserPane
                 }
                 viewerTabs.Add(state.Paths[i]);
                 viewerMediaSessions.Add(null);
+                viewerTabHistories.Add(new ViewerTabHistory(state.Paths[i]));
             }
             activeViewerTabIndex = mappedActive >= 0 ? mappedActive
                 : Math.Clamp(keptBeforeActive, -1, viewerTabs.Count - 1);
@@ -1393,6 +1542,16 @@ public sealed partial class BrowserPane
     // cannot eat typing.
     private async void PreviewCardKeyDown(object sender, KeyRoutedEventArgs args)
     {
+        // Alt+Left/Right walks the active tab's file history. The text
+        // page keeps Alt+arrows for word jumps while typing.
+        if (args.Key is Windows.System.VirtualKey.Left or Windows.System.VirtualKey.Right &&
+            ModifierDown(Windows.System.VirtualKey.Menu) &&
+            !IsWithin(args.OriginalSource, PreviewText))
+        {
+            NavigateViewerHistory(args.Key == Windows.System.VirtualKey.Left ? -1 : 1);
+            args.Handled = true;
+            return;
+        }
         // Ctrl+S from inside the card saves the inline page even when
         // focus is on a tab or button rather than the page itself (the
         // main-window accelerator only routes to the page when it has
@@ -1559,6 +1718,21 @@ public sealed partial class BrowserPane
         if (path is null)
         {
             return;
+        }
+        // A left press on this row is still deciding tap vs drag.
+        // Selection already changed, but loading now would retitle the
+        // active tab before the tap can open/jump to a tab; defer to
+        // the tap (ShowPreviewForTap) or the drag clearing the pick.
+        if (explicitPickPath is { } pick)
+        {
+            if (LocalPaths.Comparer.Equals(pick, path) &&
+                DateTimeOffset.UtcNow - explicitPickAt < TimeSpan.FromSeconds(2))
+            {
+                return;
+            }
+            // Selection moved on, or the press never resolved: the
+            // pick is stale and browsing rules apply again.
+            explicitPickPath = null;
         }
         // Only a changed selection loads into the active tab. Re-renders
         // with the same selection must not yank the viewer off the active
@@ -2491,6 +2665,8 @@ public sealed partial class BrowserPane
         var next = new ViewerMediaSession(target) { PlayWhenOpened = true };
         viewerTabs[index] = target;
         viewerMediaSessions[index] = next;
+        EnsureViewerTabHistories();
+        viewerTabHistories[index].Push(target);
         DisposeMediaSession(session);
         SaveViewerTabs();
         RefreshViewerTabs();
@@ -2852,6 +3028,7 @@ public sealed partial class BrowserPane
             // something ready for a file click.
             viewerTabs.Add(null);
             viewerMediaSessions.Add(null);
+            viewerTabHistories.Add(new ViewerTabHistory());
             ActivateViewerTab(0);
             return;
         }

@@ -32,7 +32,10 @@ public sealed partial class BrowserPane
         // out, so its pointer events no longer bubble to this pane. The
         // same handlers on the card keep media click play/pause and
         // drag-to-copy working there; IsActiveDragHost ensures only one
-        // of the two hosts acts, so docked behavior never double-fires.
+        // of the two hosts acts per event, so docked behavior never
+        // double-fires. The pane itself always acts: popping the viewer
+        // out must not kill file/column dragging in the main window
+        // (it did — the old gate switched the pane off while popped).
         PreviewCard.AddHandler(PointerPressedEvent, new PointerEventHandler(PrepareDrag), handledEventsToo: true);
         PreviewCard.AddHandler(PointerMovedEvent, new PointerEventHandler(TrackDrag), handledEventsToo: true);
         PreviewCard.AddHandler(PointerReleasedEvent, new PointerEventHandler(DropFiles), handledEventsToo: true);
@@ -53,10 +56,14 @@ public sealed partial class BrowserPane
         };
     }
 
-    // Docked, drags are hosted by the pane; popped out, by the preview
-    // card in its own window. Exactly one host is active at a time.
+    // The pane hosts main-window drags (files, columns, marquee, and
+    // the docked preview card, whose events bubble up to it). The card
+    // hosts only while popped out, when its events cannot reach the
+    // pane; docked, the card handler stays silent so the bubbled pane
+    // handler is the only one that acts.
     private bool IsActiveDragHost(object sender) =>
-        PreviewPoppedOut ? ReferenceEquals(sender, PreviewCard) : ReferenceEquals(sender, this);
+        ReferenceEquals(sender, this) ||
+        (PreviewPoppedOut && ReferenceEquals(sender, PreviewCard));
 
     private void PrepareDrag(object sender, PointerRoutedEventArgs args)
     {
@@ -72,6 +79,15 @@ public sealed partial class BrowserPane
 
         FinishDrag();
         FinishMarquee();
+        // A column drag prepared by this same press (heading handler
+        // runs first, bubbling) must survive; one left over from an
+        // earlier pointer whose release was never delivered must not
+        // hijack this press's moves.
+        if (columnDrag is { } staleColumn &&
+            staleColumn.Pointer.PointerId != args.Pointer.PointerId)
+        {
+            FinishColumnDrag();
+        }
         suppressTap = false;
         var point = args.GetCurrentPoint(host);
         if (IsTransferring || navigationRequests.Count > 0 || !point.Properties.IsLeftButtonPressed)
@@ -164,10 +180,12 @@ public sealed partial class BrowserPane
             await StartWindowsDragAsync(screenPoint, drag.WindowsItems!);
             return;
         }
-        // Drop targets and the drag badge live in the main window; in
-        // the pop-out a dragged release inside the window does nothing
-        // and leaving it starts the Windows drag above.
-        if (!PreviewPoppedOut)
+        // Drop targets and the drag badge live in the main window, so
+        // only pane-hosted drags show them — including main-window
+        // drags while the viewer is popped out. A card-hosted drag in
+        // the pop-out does nothing on release inside that window, and
+        // leaving it starts the Windows drag above.
+        if (ReferenceEquals(drag.Host, this))
         {
             UpdateDrop(FindDrop(args, drag), point.Position);
         }
@@ -193,8 +211,15 @@ public sealed partial class BrowserPane
         }
 
         bool dragged = suppressTap;
-        FolderDrop? target = dragged && !PreviewPoppedOut ? FindDrop(args, drag) : null;
+        FolderDrop? target = dragged && ReferenceEquals(drag.Host, this)
+            ? FindDrop(args, drag) : null;
         FinishDrag();
+        if (dragged)
+        {
+            // A drag is not a click pick: the viewer stays on whatever
+            // it was showing instead of opening the dragged file.
+            ClearExplicitPick(drag.Sources);
+        }
         if (!dragged)
         {
             // A press-release on the media surface without moving is a

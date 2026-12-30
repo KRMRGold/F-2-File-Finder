@@ -45,6 +45,105 @@ public sealed partial class BrowserPane
             reviewed == gitStatus && gitRead is null;
     }
 
+    /// <summary>Right-click Git submenu for a folder inside a
+    /// repository. Omitted outside a repo. An unapproved repo only
+    /// gets "Open Git panel here", which lands on the Enable Git
+    /// flow; Fetch/Pull/Push never run unapproved, and reuse the
+    /// panel's reviewed-status confirmations.</summary>
+    private void AddGitFolderCommands(MenuFlyout menu, string folder)
+    {
+        string? root;
+        bool approved;
+        try
+        {
+            root = GitRepository.FindWorkingTreeRoot(folder);
+            approved = root is not null && IsGitEnabled(root);
+        }
+        catch (Exception error) when (IsFileError(error))
+        {
+            return;
+        }
+        if (root is null)
+        {
+            return;
+        }
+        var git = new MenuFlyoutSubItem { Text = "Git" };
+        git.Items.Add(FileCommand("Open Git panel here", "\uE8A7", "",
+            () => OpenGitPanelForFolder(root)));
+        git.Items.Add(new MenuFlyoutSeparator());
+        git.Items.Add(FileCommand("Fetch", "\uE72C", "",
+            async () => await GitFolderSyncAsync(root, "fetch"), approved));
+        git.Items.Add(FileCommand("Pull", "\uE896", "",
+            async () => await GitFolderSyncAsync(root, "pull"), approved));
+        git.Items.Add(FileCommand("Push", "\uE898", "",
+            async () => await GitFolderSyncAsync(root, "push"), approved));
+        menu.Items.Add(git);
+    }
+
+    private void OpenGitPanelForFolder(string root)
+    {
+        if (stopped || gitWriting || IsTransferring)
+        {
+            return;
+        }
+        SelectGitRepository(root, refresh: false);
+        GitToggle.IsChecked = true;
+        SetGitPanelVisible(true);
+    }
+
+    private async Task GitFolderSyncAsync(string root, string action)
+    {
+        if (stopped || gitWriting || IsTransferring)
+        {
+            return;
+        }
+        // Load this repository's reviewed status first; the confirm
+        // dialogs and RunGitAction guards then apply exactly as they
+        // do from the panel. Approval is re-checked by RunGitAction.
+        OpenGitPanelForFolder(root);
+        await LoadGitAsync(root);
+        if (stopped || gitRepository is not { } repository ||
+            !LocalPaths.Comparer.Equals(repository.Root, root) ||
+            gitStatus is not { } status)
+        {
+            GitFeedback.Text = "Git is off for this repository. Enable it in the panel first.";
+            return;
+        }
+        switch (action)
+        {
+            case "fetch" when status.Upstream is null:
+                GitFeedback.Text = "This branch has no tracked upstream to fetch.";
+                break;
+            case "fetch":
+                await FetchGitAsync();
+                break;
+            case "pull" when status.IsMerging || status.IsRebasing:
+                GitFeedback.Text = "Finish the merge or rebase in the Git panel first.";
+                break;
+            case "pull" when status.Behind == 0:
+                GitFeedback.Text = "Nothing to pull at the last fetch. Fetch first to check.";
+                break;
+            case "pull" when status.Files.Count > 0:
+                GitFeedback.Text = "Commit or stash working changes before pulling.";
+                break;
+            case "pull":
+                await PullGitAsync();
+                break;
+            case "push" when status.IsMerging || status.IsRebasing:
+                GitFeedback.Text = "Finish the merge or rebase in the Git panel first.";
+                break;
+            case "push" when status.Ahead == 0:
+                GitFeedback.Text = "Nothing to push.";
+                break;
+            case "push" when status.Behind > 0:
+                GitFeedback.Text = "Pull the incoming commits before pushing.";
+                break;
+            case "push":
+                await PushGitAsync();
+                break;
+        }
+    }
+
     private void ShowGitSyncMenu(object sender, RoutedEventArgs args)
     {
         if (gitStatus is not { } status) return;

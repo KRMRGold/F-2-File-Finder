@@ -98,7 +98,9 @@ public sealed partial class BrowserPane
             ToolTipService.SetToolTip(item, root);
             menu.Items.Add(item);
         }
-        if (gitRepository?.Root is { } current)
+        // Also when approval was replaced/invalid: gitRepository is
+        // null then, but the saved approval can still be forgotten.
+        if ((gitRepository?.Root ?? pendingGitRoot) is { } current)
         {
             menu.Items.Add(new MenuFlyoutSeparator());
             menu.Items.Add(FileCommand("Forget this repository", "\uE711", "", () =>

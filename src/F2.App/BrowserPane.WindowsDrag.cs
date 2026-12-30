@@ -24,8 +24,11 @@ public sealed partial class BrowserPane
         }
         finally
         {
+            // Clear first: a stuck outboundFiles would block every
+            // later file drag for the rest of the session.
             outboundFiles = null;
-            HighlightDropTarget(null);
+            try { HighlightDropTarget(null); }
+            catch (Exception error) when (IsDragError(error)) { }
         }
     }
 

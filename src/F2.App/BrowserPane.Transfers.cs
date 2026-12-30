@@ -118,6 +118,17 @@ public sealed partial class BrowserPane
             }
             return;
         }
+        // Alt+Left/Right walks the active viewer tab's file history.
+        // Text page, terminal, Git and path/search inputs returned
+        // above, so their Alt+arrow word jumps are untouched; column
+        // folder expand/collapse ignores Alt for the same reason.
+        if (args.Key is VirtualKey.Left or VirtualKey.Right &&
+            ModifierDown(VirtualKey.Menu) && !ModifierDown(VirtualKey.Control))
+        {
+            NavigateViewerHistory(args.Key == VirtualKey.Left ? -1 : 1);
+            args.Handled = true;
+            return;
+        }
         if (navigation.Active is not { } active || !panes.TryGetValue(active, out var column) ||
             ModifierDown(VirtualKey.Menu))
         {
@@ -268,6 +279,11 @@ public sealed partial class BrowserPane
         }
         // Viewer tabs and remembered text positions follow the file.
         bool viewerMoved = false;
+        EnsureViewerTabHistories();
+        foreach (ViewerTabHistory history in viewerTabHistories)
+        {
+            history.Rebase(path, destination);
+        }
         for (int i = 0; i < viewerTabs.Count; i++)
         {
             if (viewerTabs[i] is not { } tab)

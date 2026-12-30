@@ -314,10 +314,22 @@ public sealed partial class BrowserPane
             if (properties.IsRightButtonPressed)
             {
                 previewRightClickSuppressed = true;
+                explicitPickPath = null;
             }
             else if (properties.IsLeftButtonPressed || args.Pointer.PointerDeviceType != PointerDeviceType.Mouse)
             {
                 previewRightClickSuppressed = false;
+                // Remember a plain press on a previewable file: if it
+                // becomes a tap it is an explicit pick (new tab /
+                // jump), and the selection-driven update must not
+                // retitle the active tab before the tap lands. A drag
+                // clears the pick instead (see DropFiles).
+                var hit = args.Pointer.PointerDeviceType == PointerDeviceType.Mouse
+                    ? FindFileClickRow(args.OriginalSource) : FindRow(args.OriginalSource);
+                explicitPickPath = hit is { } row && IsPreviewable(row.Entry) &&
+                    !ModifierDown(VirtualKey.Control) && !ModifierDown(VirtualKey.Shift)
+                    ? row.Entry.Path : null;
+                explicitPickAt = DateTimeOffset.UtcNow;
             }
         }), handledEventsToo: true);
         list.SelectionChanged += (_, args) =>
@@ -416,6 +428,7 @@ public sealed partial class BrowserPane
                 await ActivateAsync(row.Entry, column.Navigation);
             }
             else if (!ShowingSearch(column.Navigation) && row.Entry.IsFolder && !row.Entry.IsLink &&
+                     !ModifierDown(VirtualKey.Menu) &&
                      args.Key is VirtualKey.Right or VirtualKey.Left)
             {
                 args.Handled = true;

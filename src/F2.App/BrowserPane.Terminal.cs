@@ -37,6 +37,7 @@ public sealed partial class BrowserPane
     // Pop-out: the same TerminalPanel element is reparented into its own
     // Window, so sessions, log, and input keep working untouched.
     private Window? terminalWindow;
+    private int terminalPanelChildIndex;
     private double dockedTerminalHeight = 248;
     private bool terminalDockHiddenOnClose;
     private bool terminalWindowForShutdown;
@@ -149,6 +150,7 @@ public sealed partial class BrowserPane
             EnsureActiveTerminalStarted();
         }
         dockedTerminalHeight = TerminalPanel.Height;
+        terminalPanelChildIndex = BrowserLayout.Children.IndexOf(TerminalPanel);
         BrowserLayout.Children.Remove(TerminalPanel);
         TerminalPanel.Margin = new Thickness(0);
         TerminalPanel.Height = double.NaN;
@@ -197,7 +199,11 @@ public sealed partial class BrowserPane
         TerminalPanel.Margin = new Thickness(0, 4, 0, 0);
         TerminalPanel.Height = dockedTerminalHeight;
         Grid.SetRow(TerminalPanel, 4);
-        BrowserLayout.Children.Add(TerminalPanel);
+        // Back at the original child index so the resize thumb stays
+        // above the panel edge instead of being covered by it.
+        BrowserLayout.Children.Insert(
+            Math.Clamp(terminalPanelChildIndex, 0, BrowserLayout.Children.Count),
+            TerminalPanel);
         TerminalToggle.IsChecked = !hidden;
         SetTerminalPanelVisible(!hidden);
         if (hidden)
@@ -289,13 +295,42 @@ public sealed partial class BrowserPane
         TerminalInput.Focus(FocusState.Programmatic);
     }
 
-    private void CreateTerminalSession(TerminalShellKind? kind = null)
+    /// <summary>Right-click "Open in F-2 terminal": always a new tab
+    /// in that folder, panel shown (pop-out brought forward). A tab
+    /// running a command is never reused or disturbed.</summary>
+    private void OpenInF2Terminal(string folder)
+    {
+        if (stopped)
+        {
+            return;
+        }
+        if (!Directory.Exists(folder))
+        {
+            ShowNotice($"That folder is no longer there: {folder}");
+            return;
+        }
+        CreateTerminalSession(folder: folder);
+        if (TerminalPoppedOut)
+        {
+            TerminalToggle.IsChecked = true;
+            terminalWindow!.Activate();
+            TerminalInput.Focus(FocusState.Programmatic);
+        }
+        else
+        {
+            TerminalToggle.IsChecked = true;
+            SetTerminalPanelVisible(true);
+        }
+    }
+
+    private void CreateTerminalSession(TerminalShellKind? kind = null, string? folder = null)
     {
         if (activeTerminal is { } previous)
         {
             previous.InputDraft = TerminalInput.Text;
         }
-        var session = new TerminalSession(++terminalCounter, kind ?? preferredTerminalShell, ActiveFolderOrProfile());
+        var session = new TerminalSession(++terminalCounter, kind ?? preferredTerminalShell,
+            folder is not null && Directory.Exists(folder) ? folder : ActiveFolderOrProfile());
         terminalSessions.Add(session);
         activeTerminal = session;
         RebuildTerminalTabs();

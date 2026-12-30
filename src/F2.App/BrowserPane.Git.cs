@@ -397,7 +397,7 @@ public sealed partial class BrowserPane
     {
         gitDiffRead?.Cancel();
         if (stopped || GitPanel.Visibility != Visibility.Visible || gitRepository is not { } repository ||
-            GitFiles.SelectedItem is not GitDisplayFile { Conflict: false, Group: null } file ||
+            GitFiles.SelectedItem is not GitDisplayFile { Group: null } file ||
             !LocalPaths.Comparer.Equals(gitFolder, GitLocation))
         {
             GitPreviewChanged?.Invoke(null);

@@ -9,10 +9,72 @@ public sealed record ViewerTextPosition(string Path, int Caret, double Scroll);
 /// (-1 when there are no tabs).</summary>
 public sealed record ViewerTabState(IReadOnlyList<string> Paths, int ActiveIndex);
 
+/// <summary>Back/forward history for one viewer tab: the files that tab
+/// has shown, in order. Wheel browsing, arrow-key selection and Play
+/// next replace a tab's file in place; this is how Alt+Left/Right gets
+/// back to what the tab showed before. Session-only, capped, and a new
+/// entry after going back drops the forward entries, like a browser.</summary>
+public sealed class ViewerTabHistory
+{
+    public const int MaximumEntries = 50;
+
+    private readonly List<string> entries = [];
+    private int index = -1;
+
+    public ViewerTabHistory()
+    {
+    }
+
+    public ViewerTabHistory(string path) => Push(path);
+
+    public string? Current => index >= 0 && index < entries.Count ? entries[index] : null;
+    public bool CanBack => index > 0;
+    public bool CanForward => index >= 0 && index < entries.Count - 1;
+
+    public void Push(string path)
+    {
+        if (LocalPaths.Comparer.Equals(Current, path))
+        {
+            return;
+        }
+        entries.RemoveRange(index + 1, entries.Count - index - 1);
+        entries.Add(path);
+        index = entries.Count - 1;
+        while (entries.Count > MaximumEntries)
+        {
+            entries.RemoveAt(0);
+            index--;
+        }
+    }
+
+    /// <summary>Move back (-1) or forward (+1); returns the file to show,
+    /// or null when there is nowhere to go.</summary>
+    public string? Move(int delta)
+    {
+        int next = index + delta;
+        if (next < 0 || next >= entries.Count)
+        {
+            return null;
+        }
+        index = next;
+        return entries[index];
+    }
+
+    /// <summary>Follow a rename/move: every entry under the moved path
+    /// rebases onto its new location.</summary>
+    public void Rebase(string from, string to)
+    {
+        for (int i = 0; i < entries.Count; i++)
+        {
+            entries[i] = LocalPaths.RebaseMovedPath(entries[i], from, to);
+        }
+    }
+}
+
 /// <summary>
 /// Pure viewer-tab logic: tolerant JSON round-trip for the open tab paths
-/// and active index (order and duplicates kept: tabs are slots, so two
-/// tabs may hold the same file), and for
+/// and active index (order and duplicates kept: an explicitly made empty
+/// tab may be filled with a file another tab already holds), and for
 /// per-file text positions (most-recent first, capped). The pre-0.41
 /// format was a bare array of pinned paths; it still reads, as tabs with
 /// the first one active. File IO stays in the app layer.
@@ -20,6 +82,21 @@ public sealed record ViewerTabState(IReadOnlyList<string> Paths, int ActiveIndex
 public static class ViewerTabs
 {
     public const int MaximumPositions = 200;
+
+    /// <summary>First tab already holding this file, or -1. Clicking a
+    /// file jumps to its tab instead of opening a duplicate; empty
+    /// (null) tabs never match.</summary>
+    public static int FindTabIndex(IReadOnlyList<string?> tabs, string path)
+    {
+        for (int i = 0; i < tabs.Count; i++)
+        {
+            if (LocalPaths.Comparer.Equals(tabs[i], path))
+            {
+                return i;
+            }
+        }
+        return -1;
+    }
 
     public static string SerializeTabs(IReadOnlyList<string> paths, int activeIndex) =>
         JsonSerializer.Serialize(new { Paths = paths.ToArray(), ActiveIndex = activeIndex });

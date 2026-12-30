@@ -946,6 +946,46 @@ try
           ViewerTabs.DeserializeTabs(
               ViewerTabs.SerializeTabs([], activeIndex: 0)).ActiveIndex == -1,
         "Viewer tab active index is clamped to the tabs that exist");
+    // Clicking a file jumps to the tab already holding it (first match,
+    // case-insensitive); empty tabs never match.
+    string?[] openTabs = [note, null, other];
+    Check(ViewerTabs.FindTabIndex(openTabs, other.ToUpperInvariant()) == 2 &&
+          ViewerTabs.FindTabIndex(openTabs, note) == 0 &&
+          ViewerTabs.FindTabIndex(openTabs, Path.Combine(root, "new.txt")) == -1 &&
+          ViewerTabs.FindTabIndex([], note) == -1,
+        "Finding an already-open viewer tab skips empty tabs");
+    // Per-tab back/forward: in-tab changes push, back/forward walk,
+    // a new push after going back drops the forward entries.
+    var tabHistory = new ViewerTabHistory(note);
+    tabHistory.Push(other);
+    tabHistory.Push(other);
+    string third = Path.Combine(root, "third.txt");
+    tabHistory.Push(third);
+    Check(tabHistory.Current == third && tabHistory.CanBack && !tabHistory.CanForward &&
+          tabHistory.Move(-1) == other && tabHistory.Move(-1) == note &&
+          tabHistory.Move(-1) is null && tabHistory.CanForward &&
+          tabHistory.Move(1) == other,
+        "Viewer tab history walks back and forward over in-tab changes");
+    string fourth = Path.Combine(root, "fourth.txt");
+    tabHistory.Push(fourth);
+    Check(tabHistory.Current == fourth && !tabHistory.CanForward &&
+          tabHistory.Move(1) is null && tabHistory.Move(-1) == other,
+        "A new file after going back drops the forward history");
+    tabHistory.Rebase(root, sibling);
+    Check(tabHistory.Current == Path.Combine(sibling, Path.GetFileName(other)),
+        "Viewer tab history follows a moved folder");
+    var cappedHistory = new ViewerTabHistory();
+    for (int i = 0; i < ViewerTabHistory.MaximumEntries + 10; i++)
+    {
+        cappedHistory.Push(Path.Combine(root, $"history{i}.txt"));
+    }
+    int backSteps = 0;
+    while (cappedHistory.Move(-1) is not null)
+    {
+        backSteps++;
+    }
+    Check(backSteps == ViewerTabHistory.MaximumEntries - 1,
+        "Viewer tab history is capped");
     // Text positions: round-trip, corrupt entries skipped, cap enforced.
     var positions = new[]
     {

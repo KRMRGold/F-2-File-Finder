@@ -22,10 +22,19 @@ public sealed partial class BrowserPane
             return;
         }
 
+        if (IsTextPreview(entry.Path))
+        {
+            // The editor pane (Markdown live preview) is no longer the
+            // double-click path; this is its explicit entry point.
+            menu.Items.Add(FileCommand("Open in editor", "\uE70F", "",
+                () => OpenDocument?.Invoke(entry.Path)));
+        }
         menu.Items.Add(FileCommand("Open with…", "\uE8E5", "",
             async () => await LaunchAsync(entry.Path, ShowAppPicker)));
         menu.Items.Add(FileCommand("Open in default app", "\uE8A7", "",
             async () => await LaunchAsync(entry.Path, OpenInShell)));
+        menu.Items.Add(FileCommand("Open containing folder in F-2 terminal", "\uE756", "",
+            () => OpenInF2Terminal(Path.GetDirectoryName(entry.Path)!)));
         menu.Items.Add(FileCommand("Open containing folder in Terminal", "\uE756", "",
             async () => await LaunchAsync(Path.GetDirectoryName(entry.Path)!, OpenTerminal)));
         AddGitBashCommand(menu, Path.GetDirectoryName(entry.Path)!, "Open containing folder in Git Bash");
@@ -36,9 +45,12 @@ public sealed partial class BrowserPane
         if (includePin) AddPinCommand(menu, folder, LoadPins());
         menu.Items.Add(FileCommand("Open in File Explorer", "\uE8DA", "",
             async () => await LaunchAsync(folder, OpenInShell)));
+        menu.Items.Add(FileCommand("Open in F-2 terminal", "\uE756", "",
+            () => OpenInF2Terminal(folder)));
         menu.Items.Add(FileCommand("Open in Terminal", "\uE756", "",
             async () => await LaunchAsync(folder, OpenTerminal)));
         AddGitBashCommand(menu, folder, "Open in Git Bash");
+        AddGitFolderCommands(menu, folder);
     }
 
     private void AddGitBashCommand(MenuFlyout menu, string folder, string label)
